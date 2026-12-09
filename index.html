@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BanglaPDF Studio — Complete Web PDF Editor</title>
+  <title>BanglaPDF Studio Pro v2 — Complete Web PDF Editor</title>
 
   <!-- Google Fonts: Inter + Bengali Unicode Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -13,11 +13,11 @@
   <!-- Stylesheet -->
   <link rel="stylesheet" href="style.css" />
 
-  <!-- PDF.js (PDF Viewing & Text Extraction) -->
+  <!-- PDF.js (PDF Viewing & Layout/Table Extraction) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <!-- pdf-lib (PDF Manipulation, Merge, Organize, Crop, Rotate, Export) -->
+  <!-- pdf-lib (PDF Manipulation, 100+ PDF/Page Merge, Organize, Crop, Rotate, Export) -->
   <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
-  <!-- docx (PDF to Word .docx Generation) -->
+  <!-- docx (Exact Layout & Table PDF to Word .docx Generation) -->
   <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.min.js"></script>
 </head>
 <body>
@@ -27,7 +27,7 @@
       <div class="brand-logo">PDF</div>
       <div class="brand-text">
         <h1>PDF Studio Pro</h1>
-        <span>EN &amp; বাংলা Editor</span>
+        <span>EN &amp; বাংলা Editor v2</span>
       </div>
     </div>
 
@@ -39,12 +39,17 @@
       </label>
       <input type="file" id="openPdfInput" accept="application/pdf" hidden />
 
-      <button class="tool-btn" id="btnOpenMerge" title="Merge multiple PDF files">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
-        <span>Merge</span>
+      <button class="tool-btn danger-outline" id="btnCloseFile" title="Delete / Close opened file for a fresh workspace">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+        <span>Delete / Fresh</span>
       </button>
 
-      <button class="tool-btn" id="btnOpenOrganize" title="Organize &amp; Remove PDF Pages">
+      <button class="tool-btn" id="btnOpenMerge" title="Merge 100+ PDF files or pages with drag-and-drop">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+        <span>Merge (100+)</span>
+      </button>
+
+      <button class="tool-btn" id="btnOpenOrganize" title="Organize, Add PDFs from storage &amp; Remove Pages">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
         <span>Organize</span>
       </button>
@@ -54,7 +59,7 @@
         <span>IMG to PDF</span>
       </button>
 
-      <button class="tool-btn" id="btnPdfToWord" title="Export current PDF to Microsoft Word (.docx)">
+      <button class="tool-btn" id="btnPdfToWord" title="Export PDF with exact Table &amp; Design Layout to Word (.docx)">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M9 13l1.5 5 1.5-4 1.5 4 1.5-5"/></svg>
         <span>PDF to Word</span>
       </button>
@@ -62,24 +67,24 @@
 
     <div class="divider"></div>
 
-    <!-- Interactive Editing Modes -->
+    <!-- Interactive Editing Modes (View/Move button removed as requested; click active tool again to deselect) -->
     <div class="toolbar-group" id="modeToolbar">
-      <button class="tool-btn mode-btn active" data-mode="select" title="View &amp; Move Objects">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>
-        <span>View / Move</span>
-      </button>
-
       <button class="tool-btn mode-btn" data-mode="text" title="Add Bengali or English Text">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
         <span>Text (EN/বাং)</span>
       </button>
 
-      <button class="tool-btn mode-btn" data-mode="pencil" title="Freehand Pencil &amp; Highlighter">
+      <button class="tool-btn mode-btn" data-mode="pencil" title="Freehand Pencil &amp; Highlighter (Pencil Cursor)">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>
         <span>Pencil</span>
       </button>
 
-      <button class="tool-btn mode-btn" data-mode="symbol" title="Color Symbols &amp; Stamps">
+      <button class="tool-btn mode-btn" data-mode="markup" title="Resizable Markup Shapes: Rectangle, Square, Circle, Arrow, Parallel Lines">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="11" height="11" rx="1"/><circle cx="16.5" cy="16.5" r="4.5"/></svg>
+        <span>Markup Shapes</span>
+      </button>
+
+      <button class="tool-btn mode-btn" data-mode="symbol" title="Resizable Color Symbols &amp; Stamps">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
         <span>Symbols</span>
       </button>
@@ -89,6 +94,11 @@
         <span>Sign</span>
       </button>
 
+      <button class="tool-btn mode-btn" data-mode="eraser" title="Eraser — Click or drag over ANY edit (Pencil, Text, Shapes, Symbols, Signatures) to erase">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21.6 7.4c.8.8.8 2 0 2.8L12 20"/></svg>
+        <span>Eraser</span>
+      </button>
+
       <button class="tool-btn mode-btn" data-mode="crop" title="Crop Current PDF Page">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6.13 1L6 16a2 2 0 0 0 2 2h15"/><path d="M1 6.13L16 6a2 2 0 0 1 2 2v15"/></svg>
         <span>Crop</span>
@@ -96,12 +106,12 @@
 
       <button class="tool-btn" id="btnRotateLeft" title="Rotate Page 90° Counter-Clockwise">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-        <span>Rotate ⟲</span>
+        <span>⟲</span>
       </button>
 
       <button class="tool-btn" id="btnRotateRight" title="Rotate Page 90° Clockwise">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-        <span>Rotate ⟳</span>
+        <span>⟳</span>
       </button>
     </div>
 
@@ -119,6 +129,7 @@
     <div class="subbar-left">
       <button class="icon-btn" id="btnToggleSidebar" title="Toggle Page Thumbnails">☰ Pages</button>
       <span id="fileNameLabel" class="file-badge">No file loaded</span>
+      <span id="activeModeBadge" class="mode-pill">Direct Manipulation</span>
     </div>
 
     <div class="subbar-center">
@@ -137,21 +148,28 @@
     </div>
 
     <div class="subbar-right">
-      <button class="icon-btn" id="btnUndoPage" title="Undo last drawing/object on this page">↶ Undo</button>
-      <button class="icon-btn danger-text" id="btnClearPage" title="Clear all annotations on current page">✕ Clear Edits</button>
+      <button class="icon-btn" id="btnUndoPage" title="Undo last edit on this page">↶ Undo</button>
+      <button class="icon-btn danger-text" id="btnClearPage" title="Erase all edits on current page">✕ Clear Page Edits</button>
     </div>
   </div>
 
   <!-- Main Workspace -->
   <main class="workspace">
-    <!-- Left Sidebar: Thumbnails & Quick Page Remove -->
+    <!-- Left Sidebar: Mouse Drag-and-Drop Page Reordering, Append PDFs (100+ pages) & Quick Remove -->
     <aside class="sidebar-left" id="thumbnailSidebar">
       <div class="sidebar-header">
-        <h3>Pages</h3>
-        <button class="mini-btn" id="btnDeleteCurrentPage" title="Remove active page">Remove Page</button>
+        <div>
+          <h3>Pages</h3>
+          <small class="drag-hint-text">Drag ↕ to reorder</small>
+        </div>
+        <div class="sidebar-header-btns">
+          <label class="mini-btn accent" for="sidebarAddPdfInput" title="Append PDF(s) directly to current document (supports 100+ pages)">+ PDF</label>
+          <input type="file" id="sidebarAddPdfInput" accept="application/pdf" multiple hidden />
+          <button class="mini-btn danger-mini" id="btnDeleteCurrentPage" title="Remove active page">🗑</button>
+        </div>
       </div>
       <div class="thumbnail-list" id="thumbnailList">
-        <div class="empty-hint">Open a PDF or convert images to view page thumbnails.</div>
+        <div class="empty-hint">Open a PDF or convert images. Drag thumbnails up/down with your mouse to reorder or merge pages.</div>
       </div>
     </aside>
 
@@ -160,11 +178,12 @@
       <!-- Empty Welcome Dropzone -->
       <div class="welcome-card" id="welcomeScreen">
         <div class="welcome-icon">📄</div>
-        <h2>Open a PDF or Create One from Images</h2>
-        <p>View, Merge, Remove Pages, Convert JPG/PNG to PDF, Export to Word, Sign with Picture, Write in <strong>বাংলা &amp; English</strong>, Draw with Color Pencil/Symbols, Crop &amp; Rotate — 100% in your browser.</p>
+        <h2>Open a PDF or Start a Fresh Document</h2>
+        <p>View, Drag-Reorder &amp; Merge <strong>100+ PDFs/Pages</strong>, Organize with Storage PDFs, Convert JPG/PNG to PDF, Export Exact Table &amp; Layout Word (<code>.docx</code>), Sign, Write accurately positioned <strong>বাংলা &amp; English</strong>, Draw with Pencil Cursor, Resizable Markup Shapes, Erase any edit, Crop &amp; Rotate.</p>
         <div class="welcome-actions">
           <label for="openPdfInput" class="cta-btn primary">Open PDF File</label>
-          <button class="cta-btn secondary" id="btnWelcomeSample">Create Blank A4 PDF</button>
+          <button class="cta-btn secondary" id="btnWelcomeSample">Fresh Blank A4 PDF</button>
+          <button class="cta-btn secondary" id="btnWelcomeMerge">Merge 100+ PDFs</button>
           <button class="cta-btn secondary" id="btnWelcomeImg">JPG / PNG to PDF</button>
         </div>
       </div>
@@ -175,7 +194,7 @@
         <canvas id="pdfCanvas"></canvas>
         <!-- Freehand Pencil / Highlighter Canvas -->
         <canvas id="drawCanvas"></canvas>
-        <!-- DOM Overlay Layer for Text (Bengali/English), Symbols, Signatures -->
+        <!-- DOM Overlay Layer for Text (Bengali/English), Resizable Markup Shapes, Resizable Symbols, Signatures -->
         <div id="objectLayer" class="object-layer"></div>
         <!-- Crop Selection Overlay -->
         <div id="cropLayer" class="crop-layer hidden">
@@ -196,7 +215,7 @@
       </div>
 
       <div class="inspector-body">
-        <!-- Global Color Swatches (Shared across Text, Pencil, Symbols) -->
+        <!-- Global Color Swatches (Shared across Text, Pencil, Markup Shapes, Symbols) -->
         <div class="prop-section">
           <label class="prop-label">Color Palette</label>
           <div class="color-row">
@@ -213,10 +232,36 @@
           </div>
         </div>
 
+        <!-- Markup Shapes Tool (Rectangle, Square, Circle, Arrow, Parallel Line) -->
+        <div class="prop-section" id="markupProps">
+          <label class="prop-label">Markup Shapes (Mouse Resizable)</label>
+          <p class="prop-help">Choose a shape below and drag on the page (or double-click a shape button) to place &amp; resize with mouse handles.</p>
+          <div class="shape-grid" id="shapeGrid">
+            <button type="button" class="shape-btn active" data-shape="rectangle" title="Rectangle">▭ Rect</button>
+            <button type="button" class="shape-btn" data-shape="square" title="Square (1:1)">▢ Square</button>
+            <button type="button" class="shape-btn" data-shape="circle" title="Circle / Ellipse">◯ Circle</button>
+            <button type="button" class="shape-btn" data-shape="arrow" title="Arrow">➜ Arrow</button>
+            <button type="button" class="shape-btn" data-shape="parallel" title="Parallel Lines">═ Parallel</button>
+          </div>
+          <div class="row-2col" style="margin-top:6px;">
+            <div>
+              <label class="field-label">Stroke Width (px)</label>
+              <input type="number" id="shapeStrokeInput" class="form-input" value="3" min="1" max="20" />
+            </div>
+            <div>
+              <label class="field-label">Fill</label>
+              <label class="checkbox-row" style="margin-top:6px;">
+                <input type="checkbox" id="shapeFillToggle" />
+                <span>Translucent</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
         <!-- Text Tool Settings (Bengali + English) -->
         <div class="prop-section" id="textProps">
           <label class="prop-label">Text Input (বাংলা ও English)</label>
-          <p class="prop-help">Select <strong>Text</strong> mode and click anywhere on the page, or click below to insert a text box.</p>
+          <p class="prop-help">Click <strong>Text</strong> mode &amp; click anywhere on the page. Exact pixel-locked baseline placement on download.</p>
 
           <label class="field-label">Font Family</label>
           <select id="textFontSelect" class="form-select">
@@ -230,7 +275,7 @@
           <div class="row-2col">
             <div>
               <label class="field-label">Font Size (px)</label>
-              <input type="number" id="textSizeInput" class="form-input" value="20" min="8" max="96" />
+              <input type="number" id="textSizeInput" class="form-input" value="20" min="8" max="120" />
             </div>
             <div>
               <label class="field-label">Style</label>
@@ -260,25 +305,24 @@
           </div>
         </div>
 
-        <!-- Pencil & Highlighter Settings -->
+        <!-- Pencil & Eraser Settings -->
         <div class="prop-section" id="pencilProps">
-          <label class="prop-label">Pencil &amp; Highlighter</label>
-          <div class="row-2col">
-            <div>
-              <label class="field-label">Brush Thickness: <span id="brushSizeVal">3</span>px</label>
-              <input type="range" id="brushSizeRange" min="1" max="28" value="3" />
-            </div>
+          <label class="prop-label">Pencil &amp; Universal Eraser</label>
+          <div>
+            <label class="field-label">Pencil / Eraser Size: <span id="brushSizeVal">3</span>px</label>
+            <input type="range" id="brushSizeRange" min="1" max="36" value="3" />
           </div>
           <label class="checkbox-row">
             <input type="checkbox" id="highlighterToggle" />
             <span>Highlighter Mode (Translucent)</span>
           </label>
+          <p class="prop-help">In <strong>Eraser</strong> mode, click or drag over any pencil stroke, text box, shape, symbol, or signature to erase it.</p>
         </div>
 
-        <!-- Symbols Tool Settings -->
+        <!-- Symbols Tool Settings (Mouse Resizable) -->
         <div class="prop-section" id="symbolProps">
-          <label class="prop-label">Symbols &amp; Stamps</label>
-          <p class="prop-help">Pick a symbol below, then click on the page (or double-click a symbol to drop directly).</p>
+          <label class="prop-label">Resizable Symbols &amp; Stamps</label>
+          <p class="prop-help">Click a symbol then click on the page. Drag the corner handle on any symbol to resize with mouse.</p>
           <div class="symbol-grid" id="symbolGrid">
             <button type="button" class="sym-btn active" data-sym="✓">✓</button>
             <button type="button" class="sym-btn" data-sym="✗">✗</button>
@@ -299,16 +343,15 @@
               <input type="text" id="customSymbolInput" class="form-input" value="✓" maxlength="4" />
             </div>
             <div>
-              <label class="field-label">Size (px)</label>
-              <input type="number" id="symbolSizeInput" class="form-input" value="32" min="12" max="120" />
+              <label class="field-label">Initial Size (px)</label>
+              <input type="number" id="symbolSizeInput" class="form-input" value="36" min="12" max="180" />
             </div>
           </div>
         </div>
 
-        <!-- Crop Instructions -->
+        <!-- Crop & Rotate Actions -->
         <div class="prop-section" id="cropProps">
           <label class="prop-label">Crop &amp; Rotate</label>
-          <p class="prop-help">Click <strong>Crop</strong> in the top bar and drag across the PDF page to frame the area you want to keep.</p>
           <button type="button" id="btnRotateAllRight" class="full-btn secondary">Rotate All Pages 90° ⟳</button>
         </div>
       </div>
@@ -317,23 +360,29 @@
 
   <!-- ==================== MODALS ==================== -->
 
-  <!-- 1. MERGE PDF MODAL -->
+  <!-- 1. MERGE PDF MODAL (Supports 100+ PDFs & 100+ Pages + Mouse Drag-and-Drop Reorder) -->
   <div class="modal-backdrop hidden" id="mergeModal">
-    <div class="modal-card">
+    <div class="modal-card modal-large">
       <div class="modal-header">
-        <h3>Merge PDF Files</h3>
+        <h3>Merge PDFs (Supports 100+ Files &amp; 100+ Pages)</h3>
         <button class="close-btn" data-close="mergeModal">✕</button>
       </div>
       <div class="modal-body">
-        <p class="modal-desc">Select two or more PDF files, arrange their order, and merge them into a single PDF.</p>
-        <label class="upload-zone" for="mergeFilesInput">
-          <span>+ Click to Add PDF Files to Merge</span>
+        <p class="modal-desc">Batch-select 100+ PDF files or drop them below. Drag items up/down with your mouse (`☰`) to reorder before merging.</p>
+        <label class="upload-zone" id="mergeDropZone" for="mergeFilesInput">
+          <span>+ Click or Drop Multiple PDF Files Here (100+ PDFs / Pages Supported)</span>
           <input type="file" id="mergeFilesInput" accept="application/pdf" multiple hidden />
         </label>
-        <label class="checkbox-row" style="margin:10px 0;">
-          <input type="checkbox" id="mergeIncludeCurrent" checked />
-          <span>Include currently open PDF first (if one is loaded)</span>
-        </label>
+        <div class="merge-stats-bar">
+          <label class="checkbox-row">
+            <input type="checkbox" id="mergeIncludeCurrent" checked />
+            <span>Include currently open PDF first</span>
+          </label>
+          <div class="merge-counters">
+            <span id="mergeCountSummary">0 files queued (0 pages)</span>
+            <button type="button" class="mini-btn" id="btnClearMergeQueue">Clear List</button>
+          </div>
+        </div>
         <ul class="file-order-list" id="mergeFileList"></ul>
       </div>
       <div class="modal-footer">
@@ -344,15 +393,24 @@
     </div>
   </div>
 
-  <!-- 2. ORGANIZE / REMOVE PAGES MODAL -->
+  <!-- 2. ORGANIZE / ADD PDF FROM STORAGE / REMOVE PAGES MODAL -->
   <div class="modal-backdrop hidden" id="organizeModal">
     <div class="modal-card modal-large">
       <div class="modal-header">
-        <h3>Organize &amp; Remove PDF Pages</h3>
+        <h3>Organize, Add PDF from Storage &amp; Remove Pages</h3>
         <button class="close-btn" data-close="organizeModal">✕</button>
       </div>
       <div class="modal-body">
-        <p class="modal-desc">Reorder pages using arrows, rotate individual pages, or click the trash button to remove unwanted pages.</p>
+        <div class="organize-toolbar">
+          <p class="modal-desc" style="margin:0;">Drag page cards with your mouse to reorder, add more PDFs from storage, rotate, or delete pages.</p>
+          <div class="organize-toolbar-actions">
+            <label class="cta-btn primary" for="organizeAddPdfInput" style="padding:6px 12px; font-size:12.5px;">
+              + Add PDF from Storage
+            </label>
+            <input type="file" id="organizeAddPdfInput" accept="application/pdf" multiple hidden />
+            <span id="organizePageCountBadge" class="mode-pill">0 Pages</span>
+          </div>
+        </div>
         <div class="organize-grid" id="organizeGrid"></div>
       </div>
       <div class="modal-footer">
@@ -370,7 +428,7 @@
         <button class="close-btn" data-close="imgToPdfModal">✕</button>
       </div>
       <div class="modal-body">
-        <p class="modal-desc">Upload JPEG, JPG, or PNG images. Each image becomes a crisp PDF page.</p>
+        <p class="modal-desc">Upload JPEG, JPG, or PNG images. Drag items up/down to reorder.</p>
         <label class="upload-zone" for="imgFilesInput">
           <span>+ Select JPEG / JPG / PNG Images</span>
           <input type="file" id="imgFilesInput" accept="image/jpeg,image/jpg,image/png" multiple hidden />
