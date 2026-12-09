@@ -1,12 +1,18 @@
-# PDF Studio Pro v15 — Nebula Edition (EN & বাংলা)
+# PDF Studio Pro v17 — Nebula PWA Edition (EN & বাংলা)
 
-100% client-side HTML/CSS/JS PDF Workstation featuring:
-- **Organized 2-Tier Executive Header & Studio Ribbon** (Categorized `FILE` • `PAGES` • `EXPORT` docks in Tier 1, centered Canvas Editing Dock + Page/Zoom/History pods in Tier 2 — zero ragged wrapping).
-- **Wise Document-Aware PDF to Excel (`.xlsx`) Converter** powered by `ExcelJS` + `PDF.js` vector & spatial table reconstruction (summable currencies `Tk`/`৳`/`$`, leading-zero ID protection, merged banners, bordered tables, and multi-page master sheet auto-detection).
-- Ready for local browser execution or **GitHub Pages** hosting.
+100% client-side HTML/CSS/JS PDF Workstation with custom Brand Favicon & Progressive Web App (`manifest.json` + `sw.js`) installability for Desktop, Android & iOS, ready for local browser execution or **GitHub Pages** hosting.
 
 ## Included Files
 - `index.html`
 - `style.css`
 - `script.js`
+- `manifest.json`
+- `sw.js`
+- `favicon.svg`
+- `favicon.ico`
+- `icon-32.png`
+- `icon-180.png`
+- `icon-192.png`
+- `icon-512.png`
+- `icon-maskable-512.png`
 - `README.md`

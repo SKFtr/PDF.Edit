@@ -6,7 +6,21 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
-  <title>PDF Studio Pro v15 — Nebula Edition (EN & বাংলা)</title>
+  <title>PDF Studio Pro — EN &amp; বাংলা PDF Editor</title>
+
+  <!-- Browser Tab Favicon & Installed App (PWA / Desktop / iOS / Android) Icons -->
+  <meta name="theme-color" content="#09061b" />
+  <meta name="application-name" content="PDF Studio Pro" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PDF Studio Pro" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=17.0" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icon-32.png?v=17.0" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=17.0" />
+  <link rel="shortcut icon" href="favicon.ico?v=17.0" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png?v=17.0" />
+  <link rel="manifest" href="manifest.json?v=17.0" />
 
   <!-- Google Fonts: Inter + Bengali Unicode Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -14,7 +28,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&family=Hind+Siliguri:wght@300;400;600;700&family=Inter:wght@300;400;500;600;700&family=Noto+Sans+Bengali:wght@300;400;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
 
   <!-- Stylesheet (Cache-Busted for Instant GitHub Pages Updates) -->
-  <link rel="stylesheet" href="style.css?v=15.0" />
+  <link rel="stylesheet" href="style.css?v=17.0" />
 
   <!-- PDF.js (Cloudflare Primary + jsDelivr Fallback) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"
@@ -114,8 +128,12 @@
       </div>
     </nav>
 
-    <!-- Right: Primary Download CTA -->
+    <!-- Right: Optional 1-Click Install App + Primary Download CTA -->
     <div class="toolbar-actions">
+      <button class="tool-btn primary-outline hidden" id="btnInstallApp" title="Install PDF Studio Pro as a Desktop or Mobile App">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="12" y1="10" x2="12" y2="16"/><polyline points="9 13 12 16 15 13"/><line x1="9" y1="6" x2="15" y2="6"/></svg>
+        <span>Install App</span>
+      </button>
       <button class="tool-btn accent-btn" id="btnDownloadPdf" title="Save &amp; Download Edited PDF">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span>Download PDF</span>
@@ -143,7 +161,7 @@
         <span>Pencil</span>
       </button>
 
-      <button class="tool-btn mode-btn" data-mode="markup" title="Resizable Markup Shapes: Rectangle, Square, Circle, Arrow, Parallel Lines">
+      <button class="tool-btn mode-btn" data-mode="markup" title="Resizable Markup Shapes: Rectangle, Square, Circle, Arrow, Line">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="3" width="10" height="10" rx="1.5"/><circle cx="16.5" cy="16.5" r="4.5"/></svg>
         <span>Shapes</span>
       </button>
@@ -304,54 +322,7 @@
           </div>
         </div>
 
-        <!-- Selected Object / Insert Rotation & Custom Angle Controls -->
-        <div class="prop-section" id="objectRotateProps">
-          <label class="prop-label">Item Rotation &amp; Custom Angle</label>
-          <p class="prop-help">Select any text, signature, shape, or symbol and drag its green <strong>↻</strong> handle, or set a custom angle below.</p>
-          <div class="row-2col" style="align-items:center;">
-            <div>
-              <label class="field-label">Angle (Degrees °)</label>
-              <input type="number" id="objRotationInput" class="form-input" value="0" min="-360" max="360" step="1" />
-            </div>
-            <div>
-              <label class="field-label">Quick Rotate</label>
-              <div class="toggle-row">
-                <button type="button" id="btnObjRotLeft" class="toggle-btn" title="Rotate Selected Item -90°">⟲ -90°</button>
-                <button type="button" id="btnObjRotRight" class="toggle-btn" title="Rotate Selected Item +90°">⟳ +90°</button>
-                <button type="button" id="btnObjRotReset" class="toggle-btn" title="Reset Item Angle to 0°">0°</button>
-              </div>
-            </div>
-          </div>
-          <input type="range" id="objRotationSlider" min="-180" max="180" value="0" step="1" />
-        </div>
-
-        <!-- Markup Shapes Tool (Rectangle, Square, Circle, Arrow, Parallel Line) -->
-        <div class="prop-section" id="markupProps">
-          <label class="prop-label">Markup Shapes (Mouse Resizable)</label>
-          <p class="prop-help">Choose a shape below and drag on the page (or double-click a shape button) to place &amp; resize with mouse handles.</p>
-          <div class="shape-grid" id="shapeGrid">
-            <button type="button" class="shape-btn active" data-shape="rectangle" title="Rectangle">▭ Rect</button>
-            <button type="button" class="shape-btn" data-shape="square" title="Square (1:1)">▢ Square</button>
-            <button type="button" class="shape-btn" data-shape="circle" title="Circle / Ellipse">◯ Circle</button>
-            <button type="button" class="shape-btn" data-shape="arrow" title="Arrow">➜ Arrow</button>
-            <button type="button" class="shape-btn" data-shape="parallel" title="Parallel Lines">═ Parallel</button>
-          </div>
-          <div class="row-2col" style="margin-top:6px;">
-            <div>
-              <label class="field-label">Stroke Width (px)</label>
-              <input type="number" id="shapeStrokeInput" class="form-input" value="3" min="1" max="20" />
-            </div>
-            <div>
-              <label class="field-label">Fill</label>
-              <label class="checkbox-row" style="margin-top:6px;">
-                <input type="checkbox" id="shapeFillToggle" />
-                <span>Translucent</span>
-              </label>
-            </div>
-          </div>
-        </div>
-
-        <!-- Text Tool Settings (Bengali + English) -->
+        <!-- Text Tool Settings (Bengali + English) — Moved above Item Rotation & Custom Angle -->
         <div class="prop-section" id="textProps">
           <label class="prop-label">Text Input (বাংলা ও English)</label>
           <p class="prop-help">Click <strong>Text</strong> mode &amp; click page. Drag bottom-right corner to scale text size or right-edge bar to wrap width.</p>
@@ -404,6 +375,54 @@
               <button type="button" class="chip" data-insert="৳ ">৳ টাকা</button>
             </div>
           </div>
+        </div>
+
+        <!-- Selected Object / Insert Rotation & Custom Angle Controls -->
+        <div class="prop-section" id="objectRotateProps">
+          <label class="prop-label">Item Rotation &amp; Custom Angle</label>
+          <p class="prop-help">Select any text, signature, shape, or symbol and drag its green <strong>↻</strong> handle, or set a custom angle below.</p>
+          <div class="row-2col" style="align-items:center;">
+            <div>
+              <label class="field-label">Angle (Degrees °)</label>
+              <input type="number" id="objRotationInput" class="form-input" value="0" min="-360" max="360" step="1" />
+            </div>
+            <div>
+              <label class="field-label">Quick Rotate</label>
+              <div class="toggle-row">
+                <button type="button" id="btnObjRotLeft" class="toggle-btn" title="Rotate Selected Item -90°">⟲ -90°</button>
+                <button type="button" id="btnObjRotRight" class="toggle-btn" title="Rotate Selected Item +90°">⟳ +90°</button>
+                <button type="button" id="btnObjRotReset" class="toggle-btn" title="Reset Item Angle to 0°">0°</button>
+              </div>
+            </div>
+          </div>
+          <input type="range" id="objRotationSlider" min="-180" max="180" value="0" step="1" />
+        </div>
+
+        <!-- Markup Shapes Tool (Rectangle, Square, Circle, Flippable Arrow, Single Line) -->
+        <div class="prop-section" id="markupProps">
+          <label class="prop-label">Markup Shapes (Mouse Resizable)</label>
+          <p class="prop-help">Drag on the page to draw. For <strong>Arrow</strong>, drag right or left, click its blue <strong>⇄</strong> handle, double-click it, or drag past tail to flip direction.</p>
+          <div class="shape-grid" id="shapeGrid">
+            <button type="button" class="shape-btn active" data-shape="rectangle" title="Rectangle">▭ Rect</button>
+            <button type="button" class="shape-btn" data-shape="square" title="Square (1:1)">▢ Square</button>
+            <button type="button" class="shape-btn" data-shape="circle" title="Circle / Ellipse">◯ Circle</button>
+            <button type="button" class="shape-btn" data-shape="arrow" title="Arrow (Flippable Left/Right)">➜ Arrow</button>
+            <button type="button" class="shape-btn" data-shape="line" title="Single Straight Line">─ Line</button>
+          </div>
+          <div class="row-2col" style="margin-top:6px;">
+            <div>
+              <label class="field-label">Stroke Width (px)</label>
+              <input type="number" id="shapeStrokeInput" class="form-input" value="3" min="1" max="20" />
+            </div>
+            <div>
+              <label class="field-label">Fill</label>
+              <label class="checkbox-row" style="margin-top:6px;">
+                <input type="checkbox" id="shapeFillToggle" />
+                <span>Translucent</span>
+              </label>
+            </div>
+          </div>
+          <button type="button" id="btnFlipArrow" class="full-btn secondary" title="Flip selected arrow direction between Left and Right">⇄ Flip Arrow Direction (Left / Right)</button>
         </div>
 
         <!-- Pencil & Eraser Settings -->
@@ -672,6 +691,6 @@
   </div>
 
   <!-- Main Application Script -->
-  <script src="script.js?v=15.0"></script>
+  <script src="script.js?v=17.0"></script>
 </body>
 </html>

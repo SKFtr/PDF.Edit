@@ -116,7 +116,7 @@ const state = {
   mode: null,
 
   activeColor: '#000000',
-  activeShape: 'rectangle', // 'rectangle' | 'square' | 'circle' | 'arrow' | 'parallel'
+  activeShape: 'rectangle', // 'rectangle' | 'square' | 'circle' | 'arrow' | 'line'
   activeSymbol: '✓',
   textBold: false,
   textItalic: false,
@@ -586,24 +586,36 @@ async function refreshSingleThumbnail(pNum) {
               const midY = oh / 2;
               const hl = Math.min(Math.max(sw * 3, 4), Math.max(4, ow * 0.35));
               const hh = Math.min(Math.max(sw * 2, 3), Math.max(3, oh * 0.45));
+              if (obj.flipX) {
+                ctx.beginPath();
+                ctx.moveTo(ow, midY);
+                ctx.lineTo(Math.min(ow, hl * 0.7), midY);
+                ctx.stroke();
+                ctx.fillStyle = obj.color || '#000000';
+                ctx.beginPath();
+                ctx.moveTo(0, midY);
+                ctx.lineTo(hl, midY - hh);
+                ctx.lineTo(hl, midY + hh);
+                ctx.closePath();
+                ctx.fill();
+              } else {
+                ctx.beginPath();
+                ctx.moveTo(0, midY);
+                ctx.lineTo(Math.max(0, ow - hl * 0.7), midY);
+                ctx.stroke();
+                ctx.fillStyle = obj.color || '#000000';
+                ctx.beginPath();
+                ctx.moveTo(ow, midY);
+                ctx.lineTo(ow - hl, midY - hh);
+                ctx.lineTo(ow - hl, midY + hh);
+                ctx.closePath();
+                ctx.fill();
+              }
+            } else if (obj.shape === 'line' || obj.shape === 'parallel') {
+              const midY = oh / 2;
               ctx.beginPath();
               ctx.moveTo(0, midY);
-              ctx.lineTo(Math.max(0, ow - hl * 0.7), midY);
-              ctx.stroke();
-              ctx.fillStyle = obj.color || '#000000';
-              ctx.beginPath();
-              ctx.moveTo(ow, midY);
-              ctx.lineTo(ow - hl, midY - hh);
-              ctx.lineTo(ow - hl, midY + hh);
-              ctx.closePath();
-              ctx.fill();
-            } else if (obj.shape === 'parallel') {
-              const off = Math.max(1.5, oh * 0.28);
-              ctx.beginPath();
-              ctx.moveTo(0, off);
-              ctx.lineTo(ow, off);
-              ctx.moveTo(0, oh - off);
-              ctx.lineTo(ow, oh - off);
+              ctx.lineTo(ow, midY);
               ctx.stroke();
             }
             ctx.restore();
@@ -1072,11 +1084,20 @@ function drawMarkupShapeNativeVector(pdfPage, obj, baseW, baseH, box, pageRot) {
     const headHalfH = Math.min(Math.max(sw * 2.6, 6.5), Math.max(6.5, hPt * 0.45));
     const midY = hPt / 2;
 
-    const startPt = mapPt(0, midY);
-    const shaftEndPt = mapPt(Math.max(0, wPt - headLen * 0.7), midY);
-    const tipPt = mapPt(wPt, midY);
-    const wing1Pt = mapPt(wPt - headLen, midY - headHalfH);
-    const wing2Pt = mapPt(wPt - headLen, midY + headHalfH);
+    let startPt, shaftEndPt, tipPt, wing1Pt, wing2Pt;
+    if (obj.flipX) {
+      startPt = mapPt(wPt, midY);
+      shaftEndPt = mapPt(Math.min(wPt, headLen * 0.7), midY);
+      tipPt = mapPt(0, midY);
+      wing1Pt = mapPt(headLen, midY - headHalfH);
+      wing2Pt = mapPt(headLen, midY + headHalfH);
+    } else {
+      startPt = mapPt(0, midY);
+      shaftEndPt = mapPt(Math.max(0, wPt - headLen * 0.7), midY);
+      tipPt = mapPt(wPt, midY);
+      wing1Pt = mapPt(wPt - headLen, midY - headHalfH);
+      wing2Pt = mapPt(wPt - headLen, midY + headHalfH);
+    }
 
     pdfPage.drawLine({
       start: startPt,
@@ -1095,24 +1116,14 @@ function drawMarkupShapeNativeVector(pdfPage, obj, baseW, baseH, box, pageRot) {
       opacity: 1,
       borderWidth: 0
     });
-  } else if (obj.shape === 'parallel') {
-    const offPt = Math.max(3, hPt * 0.28);
-    const a1 = mapPt(0, offPt);
-    const a2 = mapPt(wPt, offPt);
-    const b1 = mapPt(0, hPt - offPt);
-    const b2 = mapPt(wPt, hPt - offPt);
+  } else if (obj.shape === 'line' || obj.shape === 'parallel') {
+    const midY = hPt / 2;
+    const a1 = mapPt(0, midY);
+    const a2 = mapPt(wPt, midY);
 
     pdfPage.drawLine({
       start: a1,
       end: a2,
-      thickness: sw,
-      color: pdfRgb,
-      opacity: 1,
-      lineCap: LineCapStyle.Round
-    });
-    pdfPage.drawLine({
-      start: b1,
-      end: b2,
       thickness: sw,
       color: pdfRgb,
       opacity: 1,
@@ -1756,6 +1767,7 @@ els.objectLayer.addEventListener('pointerdown', (e) => {
     color: state.activeColor,
     strokeNorm: strokePx / rect.width,
     fill: els.shapeFillToggle.checked,
+    flipX: false,
     rotation: 0
   };
 
@@ -1771,6 +1783,11 @@ window.addEventListener('pointermove', (e) => {
 
   let dx = curX - shapeCreateStart.x;
   let dy = curY - shapeCreateStart.y;
+
+  if (creatingShapeObj.shape === 'arrow') {
+    // Dragging mouse right-to-left points arrow LEFT; dragging left-to-right points arrow RIGHT!
+    creatingShapeObj.flipX = dx < -0.003;
+  }
 
   if (creatingShapeObj.shape === 'square') {
     const sidePx = Math.max(Math.abs(dx * rect.width), Math.abs(dy * rect.height), 24);
@@ -1798,8 +1815,10 @@ window.addEventListener('pointerup', () => {
       creatingShapeObj.hNorm =
         creatingShapeObj.shape === 'square'
           ? (0.16 * rect.width) / rect.height
-          : creatingShapeObj.shape === 'arrow' || creatingShapeObj.shape === 'parallel'
-          ? 0.06
+          : creatingShapeObj.shape === 'arrow' ||
+            creatingShapeObj.shape === 'line' ||
+            creatingShapeObj.shape === 'parallel'
+          ? 0.055
           : 0.11;
       renderPlacedObjects(creatingShapeObj.id);
     }
@@ -1899,8 +1918,8 @@ function addMarkupShapeQuick(shapeType) {
   const hNorm =
     shapeType === 'square'
       ? (0.2 * rect.width) / rect.height
-      : shapeType === 'arrow' || shapeType === 'parallel'
-      ? 0.065
+      : shapeType === 'arrow' || shapeType === 'line' || shapeType === 'parallel'
+      ? 0.055
       : 0.13;
 
   const obj = {
@@ -1914,6 +1933,7 @@ function addMarkupShapeQuick(shapeType) {
     color: state.activeColor,
     strokeNorm: strokePx / rect.width,
     fill: els.shapeFillToggle.checked,
+    flipX: false,
     rotation: 0
   };
 
@@ -2075,41 +2095,46 @@ function createShapeSvgElement(obj, pxW, pxH) {
     const headHalfH = Math.min(Math.max(sw * 2.6, 9), Math.max(9, pxH * 0.45));
 
     const line = document.createElementNS(ns, 'line');
-    line.setAttribute('x1', '0');
-    line.setAttribute('y1', midY);
-    line.setAttribute('x2', Math.max(0, pxW - headLen * 0.7));
-    line.setAttribute('y2', midY);
+    const poly = document.createElementNS(ns, 'polygon');
+
+    if (obj.flipX) {
+      // Pointing LEFT (⬅)
+      line.setAttribute('x1', pxW);
+      line.setAttribute('y1', midY);
+      line.setAttribute('x2', Math.min(pxW, headLen * 0.7));
+      line.setAttribute('y2', midY);
+      poly.setAttribute(
+        'points',
+        `0,${midY} ${headLen},${midY - headHalfH} ${headLen},${midY + headHalfH}`
+      );
+    } else {
+      // Pointing RIGHT (➜)
+      line.setAttribute('x1', '0');
+      line.setAttribute('y1', midY);
+      line.setAttribute('x2', Math.max(0, pxW - headLen * 0.7));
+      line.setAttribute('y2', midY);
+      poly.setAttribute(
+        'points',
+        `${pxW},${midY} ${pxW - headLen},${midY - headHalfH} ${pxW - headLen},${midY + headHalfH}`
+      );
+    }
+
     line.setAttribute('stroke', obj.color);
     line.setAttribute('stroke-width', sw);
     line.setAttribute('stroke-linecap', 'round');
-
-    const poly = document.createElementNS(ns, 'polygon');
-    poly.setAttribute(
-      'points',
-      `${pxW},${midY} ${pxW - headLen},${midY - headHalfH} ${pxW - headLen},${midY + headHalfH}`
-    );
     poly.setAttribute('fill', obj.color);
     svg.append(line, poly);
-  } else if (obj.shape === 'parallel') {
-    const offset = Math.max(4, pxH * 0.28);
+  } else if (obj.shape === 'line' || obj.shape === 'parallel') {
+    const midY = pxH / 2;
     const l1 = document.createElementNS(ns, 'line');
     l1.setAttribute('x1', '0');
-    l1.setAttribute('y1', offset);
+    l1.setAttribute('y1', midY);
     l1.setAttribute('x2', pxW);
-    l1.setAttribute('y2', offset);
+    l1.setAttribute('y2', midY);
     l1.setAttribute('stroke', obj.color);
     l1.setAttribute('stroke-width', sw);
     l1.setAttribute('stroke-linecap', 'round');
-
-    const l2 = document.createElementNS(ns, 'line');
-    l2.setAttribute('x1', '0');
-    l2.setAttribute('y1', pxH - offset);
-    l2.setAttribute('x2', pxW);
-    l2.setAttribute('y2', pxH - offset);
-    l2.setAttribute('stroke', obj.color);
-    l2.setAttribute('stroke-width', sw);
-    l2.setAttribute('stroke-linecap', 'round');
-    svg.append(l1, l2);
+    svg.appendChild(l1);
   }
 
   return svg;
@@ -2240,6 +2265,32 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
       wrap.style.height = pxH + 'px';
 
       wrap.appendChild(createShapeSvgElement(obj, pxW, pxH));
+
+      if (obj.shape === 'arrow') {
+        const flipBtn = document.createElement('button');
+        flipBtn.type = 'button';
+        flipBtn.className = 'obj-flip-btn';
+        flipBtn.textContent = '⇄';
+        flipBtn.title = 'Click to flip arrow direction (Left ⇄ Right)';
+        flipBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          pushUndoSnapshot(false);
+          obj.flipX = !obj.flipX;
+          renderPlacedObjects(obj.id);
+          scheduleActiveThumbnailRefresh();
+        });
+        wrap.appendChild(flipBtn);
+
+        // Also allow double-clicking the arrow directly with the mouse to flip Left ⇄ Right
+        wrap.addEventListener('dblclick', (e) => {
+          if (state.mode === 'eraser') return;
+          e.stopPropagation();
+          pushUndoSnapshot(false);
+          obj.flipX = !obj.flipX;
+          renderPlacedObjects(obj.id);
+          scheduleActiveThumbnailRefresh();
+        });
+      }
 
       const resizeHandle = document.createElement('div');
       resizeHandle.className = 'obj-resize-handle';
@@ -2373,6 +2424,7 @@ function makeDraggable(containerEl, obj, handleEl) {
     if (state.mode === 'eraser') return;
     if (
       e.target.classList.contains('obj-delete-btn') ||
+      e.target.classList.contains('obj-flip-btn') ||
       e.target.classList.contains('obj-resize-handle') ||
       e.target.classList.contains('obj-width-handle') ||
       e.target.classList.contains('obj-rotate-handle')
@@ -2551,6 +2603,8 @@ function makeResizable(containerEl, obj, handleEl, lockedAspectRatio = null, onL
   let startY = 0;
   let origW = 0;
   let origH = 0;
+  let origLeft = 0;
+  let origFlipX = false;
 
   handleEl.addEventListener('pointerdown', (e) => {
     if (state.mode === 'eraser') return;
@@ -2560,6 +2614,8 @@ function makeResizable(containerEl, obj, handleEl, lockedAspectRatio = null, onL
     startY = e.clientY;
     origW = parseFloat(containerEl.style.width) || 80;
     origH = parseFloat(containerEl.style.height) || 80;
+    origLeft = parseFloat(containerEl.style.left) || 0;
+    origFlipX = !!obj.flipX;
     e.stopPropagation();
   });
 
@@ -2577,6 +2633,23 @@ function makeResizable(containerEl, obj, handleEl, lockedAspectRatio = null, onL
 
     let nw = Math.max(18, origW + localDx);
     let nh = Math.max(18, origH + localDy);
+
+    // For Arrow shapes, dragging the resize handle across the opposite side live-flips Left ⇄ Right!
+    if (obj.type === 'shape' && obj.shape === 'arrow') {
+      const signedW = origW + localDx;
+      if (signedW < 0) {
+        nw = Math.max(18, Math.abs(signedW));
+        obj.flipX = !origFlipX;
+        const newLeft = Math.max(-20, origLeft - nw);
+        containerEl.style.left = newLeft + 'px';
+        obj.xNorm = newLeft / layerW;
+      } else {
+        nw = Math.max(18, signedW);
+        obj.flipX = origFlipX;
+        containerEl.style.left = origLeft + 'px';
+        obj.xNorm = origLeft / layerW;
+      }
+    }
 
     const activeAspect = obj.type === 'signature' ? (obj.aspectRatio || lockedAspectRatio) : lockedAspectRatio;
     if (activeAspect && activeAspect > 0) {
@@ -5282,6 +5355,22 @@ document.querySelectorAll('#shapeGrid .shape-btn').forEach((btn) => {
 });
 
 els.shapeStrokeInput.addEventListener('change', updateSelectedObjectStyle);
+
+document.getElementById('btnFlipArrow')?.addEventListener('click', () => {
+  const edits = state.pageEdits[state.currentPage];
+  const obj = edits?.objects.find(
+    (o) => o.id === state.selectedObjectId && o.type === 'shape' && o.shape === 'arrow'
+  );
+  if (!obj) {
+    showToast('Select an arrow on the page (or click its blue ⇄ badge) to flip direction.');
+    return;
+  }
+  pushUndoSnapshot(false);
+  obj.flipX = !obj.flipX;
+  renderPlacedObjects(obj.id);
+  scheduleActiveThumbnailRefresh();
+});
+
 els.shapeFillToggle.addEventListener('change', updateSelectedObjectStyle);
 
 els.textFontSelect.addEventListener('change', updateSelectedObjectStyle);
@@ -5590,4 +5679,50 @@ function closeModal(id) {
 
 document.querySelectorAll('[data-close]').forEach((btn) => {
   btn.addEventListener('click', () => closeModal(btn.dataset.close));
+});
+
+/* ==================== PWA SERVICE WORKER & 1-CLICK APP INSTALL ==================== */
+let deferredPwaInstallPrompt = null;
+const btnInstallAppEl = document.getElementById('btnInstallApp');
+
+if (
+  'serviceWorker' in navigator &&
+  window.location &&
+  (window.location.protocol === 'https:' ||
+    window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1')
+) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPwaInstallPrompt = e;
+  if (btnInstallAppEl) {
+    btnInstallAppEl.classList.remove('hidden');
+  }
+});
+
+if (btnInstallAppEl) {
+  btnInstallAppEl.addEventListener('click', async () => {
+    if (!deferredPwaInstallPrompt) return;
+    deferredPwaInstallPrompt.prompt();
+    try {
+      const choice = await deferredPwaInstallPrompt.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        btnInstallAppEl.classList.add('hidden');
+      }
+    } catch (_) {}
+    deferredPwaInstallPrompt = null;
+  });
+}
+
+window.addEventListener('appinstalled', () => {
+  deferredPwaInstallPrompt = null;
+  if (btnInstallAppEl) {
+    btnInstallAppEl.classList.add('hidden');
+  }
+  showToast('PDF Studio Pro installed as an app!');
 });
