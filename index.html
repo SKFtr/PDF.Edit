@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BanglaPDF Studio Pro v6 — Complete Web PDF Editor</title>
+  <title>BanglaPDF Studio Pro v7 — Complete Web PDF Editor</title>
 
   <!-- Google Fonts: Inter + Bengali Unicode Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -27,7 +27,7 @@
       <div class="brand-logo">PDF</div>
       <div class="brand-text">
         <h1>PDF Studio Pro</h1>
-        <span>EN &amp; বাংলা Editor v6</span>
+        <span>EN &amp; বাংলা Editor v7</span>
       </div>
     </div>
 
@@ -231,6 +231,27 @@
               <button class="swatch" data-color="#eab308" style="background:#eab308" title="Highlighter Gold"></button>
             </div>
           </div>
+        </div>
+
+        <!-- Selected Object / Insert Rotation & Custom Angle Controls -->
+        <div class="prop-section" id="objectRotateProps">
+          <label class="prop-label">Item Rotation &amp; Custom Angle</label>
+          <p class="prop-help">Select any text, signature, shape, or symbol and drag its green <strong>↻</strong> handle, or set a custom angle below.</p>
+          <div class="row-2col" style="align-items:center;">
+            <div>
+              <label class="field-label">Angle (Degrees °)</label>
+              <input type="number" id="objRotationInput" class="form-input" value="0" min="-360" max="360" step="1" />
+            </div>
+            <div>
+              <label class="field-label">Quick Rotate</label>
+              <div class="toggle-row">
+                <button type="button" id="btnObjRotLeft" class="toggle-btn" title="Rotate Selected Item -90°">⟲ -90°</button>
+                <button type="button" id="btnObjRotRight" class="toggle-btn" title="Rotate Selected Item +90°">⟳ +90°</button>
+                <button type="button" id="btnObjRotReset" class="toggle-btn" title="Reset Item Angle to 0°">0°</button>
+              </div>
+            </div>
+          </div>
+          <input type="range" id="objRotationSlider" min="-180" max="180" value="0" step="1" />
         </div>
 
         <!-- Markup Shapes Tool (Rectangle, Square, Circle, Arrow, Parallel Line) -->

@@ -1,14 +1,12 @@
-# PDF Studio Pro v6 — Complete Client-Side Web PDF Editor (EN & বাংলা)
+# PDF Studio Pro v7 — Complete Client-Side Web PDF Editor (EN & বাংলা)
 
 100% client-side HTML/CSS/JS PDF Editor ready for local browser use or **GitHub Pages** deployment.
 
-## What's Fixed in v5
-1. **True Slim Normal Font Weight (Zero Bold Vibe)**:
-   - English, digits, and standard punctuation now export as **100% Native PDF Vector Fonts** (`StandardFonts.Helvetica` / `TimesRoman` / `Courier` via `pdfPage.drawText`), giving the exact slender vector stroke appearance of real PDF text with zero PNG alpha thickening.
-   - Bengali (`বাংলা`) and mixed-script text use light-calibrated (`300`) strokes with sRGB edge-gamma compensation (`gamma 1.44–1.58`) and `-webkit-font-smoothing: antialiased` on screen, plus an **Extra-Slim Light (300)** option in the right sidebar.
-2. **100% Non-Destructive Page Rotation, Full Undo Stack, Reset Doc & Always-Live Eraser**:
-   - Rotating pages (`⟲` / `⟳` / Rotate All) no longer flattens or locks your text or drawings into the PDF binary. All edits rotate smoothly in-place and stay **100% live, editable, erasable, clearable, and undoable**.
-   - Added a multi-step **Undo** stack (tracks edits, erasures, page clears, rotations, crops, and page moves) and a **`↺ Reset Doc`** button that restores the entire document and rotations back to the original opened PDF.
+## What's New in v7
+1. **Visual Non-Permanent Rotation of Active Edits When Rotating PDF**: Rotating a page (`⟲` / `⟳` / Rotate All) now visually rotates all live text boxes, signatures, shapes, symbols, and strokes along with the page orientation while keeping them **100% live, non-permanent, editable, erasable, clearable, and undoable**.
+2. **Per-Item Rotate Handle (`↻`) & Custom Angle Controls**: Every inserted text box, signature, shape, and symbol now has its own green `↻` mouse rotation handle plus `-90°` / `+90°` / `0°` quick buttons, degree input, and angle slider (`-180°` to `180°`) in the right panel—exported at exact vector/648-DPI precision.
+3. **Locked Aspect-Ratio Scaling for Signatures & Pictures (Zero Flattening)**: Scaling a signature or picture large or small strictly preserves its original `naturalWidth / naturalHeight` proportions so it never flattens or stretches.
+4. **Live Left-Panel Thumbnail Sync**: All edits (text, signatures, pencil drawings, shapes, symbols, rotations, erasures, undos) immediately update on the left-sidebar page thumbnail preview.
 
 ## Included Files
 - `index.html`

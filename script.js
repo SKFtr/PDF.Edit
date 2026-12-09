@@ -99,6 +99,11 @@ const els = {
 
   // Inspector inputs
   activeColorPicker: document.getElementById('activeColorPicker'),
+  objRotationInput: document.getElementById('objRotationInput'),
+  objRotationSlider: document.getElementById('objRotationSlider'),
+  btnObjRotLeft: document.getElementById('btnObjRotLeft'),
+  btnObjRotRight: document.getElementById('btnObjRotRight'),
+  btnObjRotReset: document.getElementById('btnObjRotReset'),
   shapeStrokeInput: document.getElementById('shapeStrokeInput'),
   shapeFillToggle: document.getElementById('shapeFillToggle'),
   textFontSelect: document.getElementById('textFontSelect'),
@@ -303,12 +308,206 @@ async function renderCurrentPage() {
   redrawStrokes();
   renderPlacedObjects();
   highlightActiveThumbnail();
+  if (state.pageEdits[state.currentPage]) {
+    scheduleActiveThumbnailRefresh();
+  }
 }
 
 /* ==================== LEFT PANEL: LAZY THUMBNAILS + MOUSE DRAG-AND-DROP REORDER ==================== */
 let draggedThumbPage = null;
 
+// Cache base un-annotated thumbnail images per page so live edit updates on the left sidebar are instant!
+const baseThumbCache = {};
+let thumbUpdateTimer = null;
+
+function scheduleActiveThumbnailRefresh() {
+  if (!state.pdfJsDoc) return;
+  const pNum = state.currentPage;
+  if (thumbUpdateTimer) clearTimeout(thumbUpdateTimer);
+  thumbUpdateTimer = setTimeout(() => {
+    refreshSingleThumbnail(pNum);
+  }, 90);
+}
+
+async function refreshSingleThumbnail(pNum) {
+  if (!state.pdfJsDoc || pNum < 1 || pNum > state.totalPages) return;
+  const item = els.thumbnailList.querySelector(`.thumb-item[data-page="${pNum}"]`);
+  if (!item) return;
+
+  try {
+    // Ensure base PDF thumbnail canvas exists in cache
+    let baseCanvas = baseThumbCache[pNum];
+    if (!baseCanvas) {
+      const page = await state.pdfJsDoc.getPage(pNum);
+      const vp = page.getViewport({ scale: 0.24 });
+      baseCanvas = document.createElement('canvas');
+      baseCanvas.width = Math.max(1, Math.round(vp.width));
+      baseCanvas.height = Math.max(1, Math.round(vp.height));
+      await page.render({ canvasContext: baseCanvas.getContext('2d'), viewport: vp }).promise;
+      baseThumbCache[pNum] = baseCanvas;
+    }
+
+    const tw = baseCanvas.width;
+    const th = baseCanvas.height;
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = tw;
+    outCanvas.height = th;
+    const ctx = outCanvas.getContext('2d');
+
+    // 1. Draw base PDF page
+    ctx.drawImage(baseCanvas, 0, 0);
+
+    // 2. Composite live edits (Pencil strokes, Text, Shapes, Symbols, Signatures + Object Rotation!)
+    const edits = state.pageEdits[pNum];
+    if (edits) {
+      // Draw freehand strokes
+      if (edits.strokes && edits.strokes.length > 0) {
+        for (const stroke of edits.strokes) {
+          if (stroke.points.length < 2) continue;
+          ctx.save();
+          ctx.strokeStyle = stroke.color || '#000000';
+          ctx.globalAlpha = stroke.isHighlighter ? 0.35 : 1.0;
+          ctx.lineWidth = Math.max(1, stroke.widthNorm * tw);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(stroke.points[0].x * tw, stroke.points[0].y * th);
+          for (let i = 1; i < stroke.points.length; i++) {
+            ctx.lineTo(stroke.points[i].x * tw, stroke.points[i].y * th);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Draw placed objects with their custom rotation
+      if (edits.objects && edits.objects.length > 0) {
+        for (const obj of edits.objects) {
+          const rotRad = ((obj.rotation || 0) * Math.PI) / 180;
+          if (obj.type === 'text') {
+            if (!obj.text || !obj.text.trim()) continue;
+            const fontPx = Math.max(3, obj.fontSizeNorm * th);
+            const lines = obj.text.replace(/\r\n/g, '\n').split('\n');
+            const lh = fontPx * 1.25;
+            const estW = (obj.lastWNorm || 0.18) * tw;
+            const estH = lines.length * lh;
+            const ox = obj.xNorm * tw;
+            const oy = obj.yNorm * th;
+            const cx = ox + estW / 2;
+            const cy = oy + estH / 2;
+
+            ctx.save();
+            ctx.translate(cx, cy);
+            if (rotRad) ctx.rotate(rotRad);
+            ctx.translate(-estW / 2, -estH / 2);
+
+            if (obj.bgFill) {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, estW, estH);
+            }
+            ctx.font = `${obj.italic ? 'italic' : 'normal'} ${obj.bold ? '700' : '400'} ${fontPx}px ${obj.fontFamily || 'sans-serif'}`;
+            ctx.fillStyle = obj.color || '#000000';
+            ctx.textBaseline = 'top';
+            lines.forEach((ln, idx) => {
+              ctx.fillText(ln, 1, idx * lh);
+            });
+            ctx.restore();
+          } else if (obj.type === 'shape') {
+            const ox = obj.xNorm * tw;
+            const oy = obj.yNorm * th;
+            const ow = obj.wNorm * tw;
+            const oh = obj.hNorm * th;
+            const sw = Math.max(1, obj.strokeNorm * tw);
+
+            ctx.save();
+            ctx.translate(ox + ow / 2, oy + oh / 2);
+            if (rotRad) ctx.rotate(rotRad);
+            ctx.translate(-ow / 2, -oh / 2);
+            ctx.strokeStyle = obj.color || '#000000';
+            ctx.lineWidth = sw;
+
+            if (obj.shape === 'rectangle' || obj.shape === 'square') {
+              if (obj.fill) {
+                ctx.fillStyle = hexToRgba(obj.color || '#000000', 0.18);
+                ctx.fillRect(0, 0, ow, oh);
+              }
+              ctx.strokeRect(0, 0, ow, oh);
+            } else if (obj.shape === 'circle') {
+              ctx.beginPath();
+              ctx.ellipse(ow / 2, oh / 2, Math.max(1, ow / 2), Math.max(1, oh / 2), 0, 0, Math.PI * 2);
+              if (obj.fill) {
+                ctx.fillStyle = hexToRgba(obj.color || '#000000', 0.18);
+                ctx.fill();
+              }
+              ctx.stroke();
+            } else if (obj.shape === 'arrow') {
+              const midY = oh / 2;
+              const hl = Math.min(Math.max(sw * 3, 4), Math.max(4, ow * 0.35));
+              const hh = Math.min(Math.max(sw * 2, 3), Math.max(3, oh * 0.45));
+              ctx.beginPath();
+              ctx.moveTo(0, midY);
+              ctx.lineTo(Math.max(0, ow - hl * 0.7), midY);
+              ctx.stroke();
+              ctx.fillStyle = obj.color || '#000000';
+              ctx.beginPath();
+              ctx.moveTo(ow, midY);
+              ctx.lineTo(ow - hl, midY - hh);
+              ctx.lineTo(ow - hl, midY + hh);
+              ctx.closePath();
+              ctx.fill();
+            } else if (obj.shape === 'parallel') {
+              const off = Math.max(1.5, oh * 0.28);
+              ctx.beginPath();
+              ctx.moveTo(0, off);
+              ctx.lineTo(ow, off);
+              ctx.moveTo(0, oh - off);
+              ctx.lineTo(ow, oh - off);
+              ctx.stroke();
+            }
+            ctx.restore();
+          } else if (obj.type === 'symbol') {
+            const ox = obj.xNorm * tw;
+            const oy = obj.yNorm * th;
+            const ow = obj.wNorm * tw;
+            const oh = obj.hNorm * th;
+            ctx.save();
+            ctx.translate(ox + ow / 2, oy + oh / 2);
+            if (rotRad) ctx.rotate(rotRad);
+            ctx.font = `600 ${Math.max(4, Math.min(ow, oh) * 0.85)}px 'Inter', 'Noto Sans Bengali', sans-serif`;
+            ctx.fillStyle = obj.color || '#000000';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(obj.symbol, 0, 0);
+            ctx.restore();
+          } else if (obj.type === 'signature' && obj.dataUrl) {
+            try {
+              const sigImg = await loadImageAsync(obj.dataUrl);
+              const ox = obj.xNorm * tw;
+              const oy = obj.yNorm * th;
+              const ow = obj.wNorm * tw;
+              const oh = obj.hNorm * th;
+              ctx.save();
+              ctx.translate(ox + ow / 2, oy + oh / 2);
+              if (rotRad) ctx.rotate(rotRad);
+              ctx.drawImage(sigImg, -ow / 2, -oh / 2, ow, oh);
+              ctx.restore();
+            } catch (_) {}
+          }
+        }
+      }
+    }
+
+    const previewBox = item.querySelector('.thumb-preview-box');
+    if (previewBox) {
+      previewBox.innerHTML = '';
+      previewBox.appendChild(outCanvas);
+    }
+    item.dataset.rendered = 'true';
+  } catch (_) {}
+}
+
 function setupLazyThumbnails() {
+  Object.keys(baseThumbCache).forEach((k) => delete baseThumbCache[k]);
   if (state.thumbObserver) {
     state.thumbObserver.disconnect();
   }
@@ -317,26 +516,12 @@ function setupLazyThumbnails() {
 
   state.thumbObserver = new IntersectionObserver(
     (entries) => {
-      entries.forEach(async (entry) => {
+      entries.forEach((entry) => {
         if (!entry.isIntersecting) return;
         const item = entry.target;
         if (item.dataset.rendered === 'true') return;
-        item.dataset.rendered = 'true';
         const pNum = Number(item.dataset.page);
-        if (!state.pdfJsDoc || pNum > state.totalPages) return;
-        try {
-          const page = await state.pdfJsDoc.getPage(pNum);
-          const vp = page.getViewport({ scale: 0.22 });
-          const c = document.createElement('canvas');
-          c.width = vp.width;
-          c.height = vp.height;
-          await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-          const previewBox = item.querySelector('.thumb-preview-box');
-          if (previewBox) {
-            previewBox.innerHTML = '';
-            previewBox.appendChild(c);
-          }
-        } catch (_) {}
+        refreshSingleThumbnail(pNum);
       });
     },
     { root: els.thumbnailList, rootMargin: '240px' }
@@ -368,14 +553,12 @@ function setupLazyThumbnails() {
     footer.appendChild(delBtn);
     item.append(previewBox, footer);
 
-    // Click to jump to page
     item.addEventListener('click', () => {
       syncDomTextObjectsToState();
       state.currentPage = p;
       renderCurrentPage();
     });
 
-    // Mouse Drag-and-Drop Up/Down Reordering
     item.addEventListener('dragstart', (e) => {
       draggedThumbPage = p;
       item.classList.add('dragging');
@@ -553,54 +736,79 @@ function visualPointToPdf(u, v, box, rot) {
 }
 
 /**
- * Maps a normalized visual rectangle [xNorm, yNorm, wNorm, hNorm] to exact pdf-lib
- * drawImage({ x, y, width, height, rotate }) parameters across 0°, 90°, 180°, 270°.
+ * Rotates a visual point (pxPt, pyPt) around visual center (cxPt, cyPt) by thetaDeg clockwise
+ * (matching CSS `transform: rotate(thetaDeg)` around `50% 50%`), then maps to PDF page coordinates.
  */
-function visualRectToPdfImageParams(xNorm, yNorm, wNorm, hNorm, box, rot) {
-  const bx = box.x;
-  const by = box.y;
-  const bw = box.width;
-  const bh = box.height;
-  if (rot === 0) {
-    return {
-      x: bx + xNorm * bw,
-      y: by + (1 - (yNorm + hNorm)) * bh,
-      width: wNorm * bw,
-      height: hNorm * bh,
-      rotate: degrees(0)
-    };
-  } else if (rot === 90) {
-    return {
-      x: bx + (yNorm + hNorm) * bw,
-      y: by + xNorm * bh,
-      width: wNorm * bh,
-      height: hNorm * bw,
-      rotate: degrees(90)
-    };
-  } else if (rot === 180) {
-    return {
-      x: bx + (1 - xNorm) * bw,
-      y: by + (yNorm + hNorm) * bh,
-      width: wNorm * bw,
-      height: hNorm * bh,
-      rotate: degrees(180)
-    };
-  } else {
-    return {
-      x: bx + (1 - (yNorm + hNorm)) * bw,
-      y: by + (1 - xNorm) * bh,
-      width: wNorm * bh,
-      height: hNorm * bw,
-      rotate: degrees(270)
-    };
-  }
+function rotatedVisualPointToPdf(pxPt, pyPt, cxPt, cyPt, thetaDeg, baseW, baseH, box, pageRot) {
+  const rad = ((thetaDeg || 0) * Math.PI) / 180;
+  const dx = pxPt - cxPt;
+  const dy = pyPt - cyPt;
+  const rx = cxPt + dx * Math.cos(rad) - dy * Math.sin(rad);
+  const ry = cyPt + dx * Math.sin(rad) + dy * Math.cos(rad);
+  return visualPointToPdf(rx / baseW, ry / baseH, box, pageRot);
+}
+
+/**
+ * Maps an unrotated visual rectangle [xPt, yPt, wPt, hPt] rotated by `thetaDeg` CW around its center
+ * (or optional custom pivot `pivotCxPt, pivotCyPt`) to exact `pdfPage.drawImage` parameters
+ * across ALL page rotations (0°, 90°, 180°, 270°) and ALL custom object angles (-360°..360°)!
+ */
+function rotatedVisualRectToPdfImageParams(
+  xPt,
+  yPt,
+  wPt,
+  hPt,
+  thetaDeg,
+  baseW,
+  baseH,
+  box,
+  pageRot,
+  pivotCxPt = null,
+  pivotCyPt = null
+) {
+  const cxPt = pivotCxPt !== null ? pivotCxPt : xPt + wPt / 2;
+  const cyPt = pivotCyPt !== null ? pivotCyPt : yPt + hPt / 2;
+
+  const bl = rotatedVisualPointToPdf(xPt, yPt + hPt, cxPt, cyPt, thetaDeg, baseW, baseH, box, pageRot);
+  const br = rotatedVisualPointToPdf(xPt + wPt, yPt + hPt, cxPt, cyPt, thetaDeg, baseW, baseH, box, pageRot);
+  const tl = rotatedVisualPointToPdf(xPt, yPt, cxPt, cyPt, thetaDeg, baseW, baseH, box, pageRot);
+
+  const vxX = br.x - bl.x;
+  const vxY = br.y - bl.y;
+  const vyX = tl.x - bl.x;
+  const vyY = tl.y - bl.y;
+
+  const pdfWidth = Math.hypot(vxX, vxY);
+  const pdfHeight = Math.hypot(vyX, vyY);
+  const angleDeg = (Math.atan2(vxY, vxX) * 180) / Math.PI;
+
+  return {
+    x: bl.x,
+    y: bl.y,
+    width: pdfWidth,
+    height: pdfHeight,
+    rotate: degrees(angleDeg)
+  };
+}
+
+function visualRectToPdfImageParams(xNorm, yNorm, wNorm, hNorm, box, rot, thetaDeg = 0) {
+  const visW = rot === 90 || rot === 270 ? box.height : box.width;
+  const visH = rot === 90 || rot === 270 ? box.width : box.height;
+  return rotatedVisualRectToPdfImageParams(
+    xNorm * visW,
+    yNorm * visH,
+    wNorm * visW,
+    hNorm * visH,
+    thetaDeg,
+    visW,
+    visH,
+    box,
+    rot
+  );
 }
 
 /**
  * Compensates for sRGB alpha-compositing edge darkening on transparent PNG glyphs.
- * In PDF viewers, linear alpha blending over white paper darkens 50%-coverage edge pixels
- * perceptually (~22% thicker appearance). Applying gamma > 1.0 (1.42 for Regular, 1.58 for
- * Extra-Slim 300) restores true native vector stroke slenderness while keeping pure RGB ink!
  */
 function applyPdfInkCrispnessShader(ctx, width, height, targetHexColor, edgeGamma = 1.42) {
   const { r: tr, g: tg, b: tb } = parseHexColor(targetHexColor);
@@ -626,27 +834,38 @@ function applyPdfInkCrispnessShader(ctx, width, height, targetHexColor, edgeGamm
 }
 
 /**
- * Draws Markup Shapes as 100% Native PDF Vector Graphics.
+ * Draws Markup Shapes (Rectangle, Square, Circle/Ellipse, Arrow, Parallel Lines) as 100% Native
+ * PDF Vector Graphics supporting ANY custom object rotation angle AND any page rotation!
  */
-function drawMarkupShapeNativeVector(pdfPage, obj, box, rot, visW) {
+function drawMarkupShapeNativeVector(pdfPage, obj, baseW, baseH, box, pageRot) {
   const { pdfRgb } = parseHexColor(obj.color);
-  const sw = Math.max(1.0, obj.strokeNorm * visW);
+  const sw = Math.max(1.0, obj.strokeNorm * baseW);
+  const theta = obj.rotation || 0;
 
-  const pTL = visualPointToPdf(obj.xNorm, obj.yNorm, box, rot);
-  const pBR = visualPointToPdf(obj.xNorm + obj.wNorm, obj.yNorm + obj.hNorm, box, rot);
-  const minX = Math.min(pTL.x, pBR.x);
-  const maxX = Math.max(pTL.x, pBR.x);
-  const minY = Math.min(pTL.y, pBR.y);
-  const maxY = Math.max(pTL.y, pBR.y);
-  const rectW = Math.max(1, maxX - minX);
-  const rectH = Math.max(1, maxY - minY);
+  const xPt = obj.xNorm * baseW;
+  const yPt = obj.yNorm * baseH;
+  const wPt = Math.max(2, obj.wNorm * baseW);
+  const hPt = Math.max(2, obj.hNorm * baseH);
+  const cxPt = xPt + wPt / 2;
+  const cyPt = yPt + hPt / 2;
+
+  const mapPt = (lx, ly) =>
+    rotatedVisualPointToPdf(xPt + lx, yPt + ly, cxPt, cyPt, theta, baseW, baseH, box, pageRot);
 
   if (obj.shape === 'rectangle' || obj.shape === 'square') {
+    const pBL = mapPt(0, hPt);
+    const pBR = mapPt(wPt, hPt);
+    const pTL = mapPt(0, 0);
+    const pdfW = Math.hypot(pBR.x - pBL.x, pBR.y - pBL.y);
+    const pdfH = Math.hypot(pTL.x - pBL.x, pTL.y - pBL.y);
+    const ang = (Math.atan2(pBR.y - pBL.y, pBR.x - pBL.x) * 180) / Math.PI;
+
     const opts = {
-      x: minX,
-      y: minY,
-      width: rectW,
-      height: rectH,
+      x: pBL.x,
+      y: pBL.y,
+      width: pdfW,
+      height: pdfH,
+      rotate: degrees(ang),
       borderColor: pdfRgb,
       borderWidth: sw,
       borderOpacity: 1
@@ -657,48 +876,64 @@ function drawMarkupShapeNativeVector(pdfPage, obj, box, rot, visW) {
     }
     pdfPage.drawRectangle(opts);
   } else if (obj.shape === 'circle') {
-    const opts = {
-      x: minX + rectW / 2,
-      y: minY + rectH / 2,
-      xScale: rectW / 2,
-      yScale: rectH / 2,
-      borderColor: pdfRgb,
-      borderWidth: sw,
-      borderOpacity: 1
-    };
-    if (obj.fill) {
-      opts.color = pdfRgb;
-      opts.opacity = 0.18;
-    }
-    pdfPage.drawEllipse(opts);
-  } else if (obj.shape === 'arrow') {
-    const visH = rot === 90 || rot === 270 ? box.width : box.height;
-    const wPt = obj.wNorm * visW;
-    const hPt = obj.hNorm * visH;
-    const headLenNorm = Math.min(Math.max(sw * 4, 10), Math.max(10, wPt * 0.35)) / visW;
-    const headHalfHNorm = Math.min(Math.max(sw * 2.6, 6.5), Math.max(6.5, hPt * 0.45)) / visH;
+    const pCenter = mapPt(wPt / 2, hPt / 2);
+    const pRight = mapPt(wPt, hPt / 2);
+    const pTop = mapPt(wPt / 2, 0);
+    const rx = Math.hypot(pRight.x - pCenter.x, pRight.y - pCenter.y);
+    const ry = Math.hypot(pTop.x - pCenter.x, pTop.y - pCenter.y);
 
-    const midV = obj.yNorm + obj.hNorm / 2;
-    const startPt = visualPointToPdf(obj.xNorm, midV, box, rot);
-    const shaftEndPt = visualPointToPdf(
-      Math.max(obj.xNorm, obj.xNorm + obj.wNorm - headLenNorm * 0.7),
-      midV,
-      box,
-      rot
-    );
-    const tipPt = visualPointToPdf(obj.xNorm + obj.wNorm, midV, box, rot);
-    const wing1Pt = visualPointToPdf(
-      obj.xNorm + obj.wNorm - headLenNorm,
-      midV - headHalfHNorm,
-      box,
-      rot
-    );
-    const wing2Pt = visualPointToPdf(
-      obj.xNorm + obj.wNorm - headLenNorm,
-      midV + headHalfHNorm,
-      box,
-      rot
-    );
+    if (((Math.round(theta) % 180) + 180) % 180 === 0 && Math.abs(theta - Math.round(theta)) < 0.01) {
+      // Axis-aligned ellipse
+      const is90Page = pageRot === 90 || pageRot === 270;
+      const opts = {
+        x: pCenter.x,
+        y: pCenter.y,
+        xScale: is90Page ? ry : rx,
+        yScale: is90Page ? rx : ry,
+        borderColor: pdfRgb,
+        borderWidth: sw,
+        borderOpacity: 1
+      };
+      if (obj.fill) {
+        opts.color = pdfRgb;
+        opts.opacity = 0.18;
+      }
+      pdfPage.drawEllipse(opts);
+    } else {
+      // Arbitrary custom-rotated ellipse approximated via smooth 64-segment vector SVG polygon
+      const segs = 64;
+      let dPath = '';
+      for (let s = 0; s < segs; s++) {
+        const a = (s / segs) * Math.PI * 2;
+        const lx = wPt / 2 + (wPt / 2) * Math.cos(a);
+        const ly = hPt / 2 + (hPt / 2) * Math.sin(a);
+        const pt = mapPt(lx, ly);
+        dPath += (s === 0 ? 'M ' : ' L ') + `${pt.x.toFixed(3)} ${(-pt.y).toFixed(3)}`;
+      }
+      dPath += ' Z';
+      const svgOpts = {
+        x: 0,
+        y: 0,
+        borderColor: pdfRgb,
+        borderWidth: sw,
+        borderOpacity: 1
+      };
+      if (obj.fill) {
+        svgOpts.color = pdfRgb;
+        svgOpts.opacity = 0.18;
+      }
+      pdfPage.drawSvgPath(dPath, svgOpts);
+    }
+  } else if (obj.shape === 'arrow') {
+    const headLen = Math.min(Math.max(sw * 4, 10), Math.max(10, wPt * 0.35));
+    const headHalfH = Math.min(Math.max(sw * 2.6, 6.5), Math.max(6.5, hPt * 0.45));
+    const midY = hPt / 2;
+
+    const startPt = mapPt(0, midY);
+    const shaftEndPt = mapPt(Math.max(0, wPt - headLen * 0.7), midY);
+    const tipPt = mapPt(wPt, midY);
+    const wing1Pt = mapPt(wPt - headLen, midY - headHalfH);
+    const wing2Pt = mapPt(wPt - headLen, midY + headHalfH);
 
     pdfPage.drawLine({
       start: startPt,
@@ -718,11 +953,11 @@ function drawMarkupShapeNativeVector(pdfPage, obj, box, rot, visW) {
       borderWidth: 0
     });
   } else if (obj.shape === 'parallel') {
-    const offNorm = Math.max(0.004, obj.hNorm * 0.28);
-    const a1 = visualPointToPdf(obj.xNorm, obj.yNorm + offNorm, box, rot);
-    const a2 = visualPointToPdf(obj.xNorm + obj.wNorm, obj.yNorm + offNorm, box, rot);
-    const b1 = visualPointToPdf(obj.xNorm, obj.yNorm + obj.hNorm - offNorm, box, rot);
-    const b2 = visualPointToPdf(obj.xNorm + obj.wNorm, obj.yNorm + obj.hNorm - offNorm, box, rot);
+    const offPt = Math.max(3, hPt * 0.28);
+    const a1 = mapPt(0, offPt);
+    const a2 = mapPt(wPt, offPt);
+    const b1 = mapPt(0, hPt - offPt);
+    const b2 = mapPt(wPt, hPt - offPt);
 
     pdfPage.drawLine({
       start: a1,
@@ -744,15 +979,13 @@ function drawMarkupShapeNativeVector(pdfPage, obj, box, rot, visW) {
 }
 
 /**
- * True Native PDF Font Weight Engine:
- * 1) For pure English / Latin / digits / punctuation in 'vector-regular' (or Bold) mode:
- *    Embeds 100% Native PDF Vector Fonts (StandardFonts.Helvetica / TimesRoman / Courier)
- *    via `pdfPage.drawText(...)` — zero rasterization, zero bold vibe, identical to real PDF text!
- * 2) For Bengali (বাংলা), mixed scripts, or explicit '300' Extra-Slim Light mode:
- *    Renders a 648-DPI localized canvas with light/regular weight and sRGB edge-gamma calibration
- *    (gamma 1.44–1.58) so strokes have the exact same slender weight as native PDF vector text.
+ * True Native PDF Font Weight Engine with Full Custom Object Rotation Support (`obj.rotation`):
+ * - Pure English / Numbers / Punctuation -> 100% Native PDF Vector Fonts (`pdfPage.drawText`)
+ *   rotated around the exact text box center by `pageRot - obj.rotation`!
+ * - Bengali (`বাংলা`) / Mixed Script / Extra-Slim Light (300) -> 648-DPI localized patch
+ *   rotated around the exact text box center!
  */
-async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box, rot) {
+async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box, pageRot) {
   if (!obj.text || !obj.text.trim()) return;
 
   const fontSizePt = Math.max(4, obj.fontSizeNorm * baseH);
@@ -763,11 +996,11 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
   const padYPt = (obj.padYNorm !== undefined ? obj.padYNorm : 2 / 960) * baseH;
   const boxXPt = obj.xNorm * baseW;
   const boxYPt = obj.yNorm * baseH;
+  const thetaDeg = obj.rotation || 0;
 
   const weightMode = obj.weightMode || 'vector-regular';
   const isPureWinAnsiLatin = /^[\x20-\x7E\u00A0-\u00FF\r\n]+$/.test(obj.text);
 
-  // Path A: 100% Native PDF Vector Text for English / Numbers / Punctuation
   if (isPureWinAnsiLatin && (weightMode === 'vector-regular' || obj.bold)) {
     const fam = obj.fontFamily || '';
     let stdFontName = StandardFonts.Helvetica;
@@ -806,22 +1039,31 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
       if (w > maxLineWPt) maxLineWPt = w;
     });
 
-    const contentWPt = maxLineWPt + padXPt * 2;
+    const contentWPt = obj.lastWNorm ? Math.max(maxLineWPt + padXPt * 2, obj.lastWNorm * baseW) : maxLineWPt + padXPt * 2;
     const contentHPt = lines.length * lineHeightPt + padYPt * 2;
+    const cxPt = boxXPt + contentWPt / 2;
+    const cyPt = boxYPt + contentHPt / 2;
 
     if (obj.bgFill) {
-      const pTL = visualPointToPdf(boxXPt / baseW, boxYPt / baseH, box, rot);
-      const pBR = visualPointToPdf(
-        (boxXPt + contentWPt) / baseW,
-        (boxYPt + contentHPt) / baseH,
+      const bgParams = rotatedVisualRectToPdfImageParams(
+        boxXPt,
+        boxYPt,
+        maxLineWPt + padXPt * 2,
+        contentHPt,
+        thetaDeg,
+        baseW,
+        baseH,
         box,
-        rot
+        pageRot,
+        cxPt,
+        cyPt
       );
       pdfPage.drawRectangle({
-        x: Math.min(pTL.x, pBR.x),
-        y: Math.min(pTL.y, pBR.y),
-        width: Math.abs(pBR.x - pTL.x),
-        height: Math.abs(pBR.y - pTL.y),
+        x: bgParams.x,
+        y: bgParams.y,
+        width: bgParams.width,
+        height: bgParams.height,
+        rotate: bgParams.rotate,
         color: rgb(1, 1, 1),
         opacity: 1,
         borderWidth: 0
@@ -832,26 +1074,26 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
     const fullHeightPt = pdfFont.heightAtSize(fontSizePt, { descender: true });
     const halfLeadingPt = (lineHeightPt - fullHeightPt) / 2;
     const firstBaselineOffsetPt = padYPt + halfLeadingPt + ascentPt;
+    const pdfTextAngle = pageRot - thetaDeg;
 
     lines.forEach((ln, idx) => {
       if (!ln) return;
-      const u = (boxXPt + padXPt) / baseW;
-      const v = (boxYPt + firstBaselineOffsetPt + idx * lineHeightPt) / baseH;
-      const pt = visualPointToPdf(u, v, box, rot);
+      const lxPt = boxXPt + padXPt;
+      const lyPt = boxYPt + firstBaselineOffsetPt + idx * lineHeightPt;
+      const pt = rotatedVisualPointToPdf(lxPt, lyPt, cxPt, cyPt, thetaDeg, baseW, baseH, box, pageRot);
       pdfPage.drawText(ln, {
         x: pt.x,
         y: pt.y,
         size: fontSizePt,
         font: pdfFont,
         color: pdfRgb,
-        rotate: degrees(rot)
+        rotate: degrees(pdfTextAngle)
       });
     });
     return;
   }
 
-  // Path B: Bengali (বাংলা), Mixed Script, or Extra-Slim Light (300) Mode
-  // Use light/slim optical weight + sRGB gamma compensation so PNG anti-aliasing never looks bold!
+  // Bengali / Mixed Script / Extra-Slim Light (300) Path
   const weight = obj.bold ? '700' : '300';
   const style = obj.italic ? 'italic' : 'normal';
   const edgeGamma = obj.bold ? 1.0 : weightMode === '300' ? 1.58 : 1.44;
@@ -868,22 +1110,32 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
     if (w > maxLineWPt) maxLineWPt = w;
   });
 
-  const contentWPt = maxLineWPt + padXPt * 2;
+  const textIntrinsicWPt = maxLineWPt + padXPt * 2;
+  const contentWPt = obj.lastWNorm ? Math.max(textIntrinsicWPt, obj.lastWNorm * baseW) : textIntrinsicWPt;
   const contentHPt = lines.length * lineHeightPt + padYPt * 2;
+  const cxPt = boxXPt + contentWPt / 2;
+  const cyPt = boxYPt + contentHPt / 2;
 
   if (obj.bgFill) {
-    const pTL = visualPointToPdf(boxXPt / baseW, boxYPt / baseH, box, rot);
-    const pBR = visualPointToPdf(
-      (boxXPt + contentWPt) / baseW,
-      (boxYPt + contentHPt) / baseH,
+    const bgParams = rotatedVisualRectToPdfImageParams(
+      boxXPt,
+      boxYPt,
+      textIntrinsicWPt,
+      contentHPt,
+      thetaDeg,
+      baseW,
+      baseH,
       box,
-      rot
+      pageRot,
+      cxPt,
+      cyPt
     );
     pdfPage.drawRectangle({
-      x: Math.min(pTL.x, pBR.x),
-      y: Math.min(pTL.y, pBR.y),
-      width: Math.abs(pBR.x - pTL.x),
-      height: Math.abs(pBR.y - pTL.y),
+      x: bgParams.x,
+      y: bgParams.y,
+      width: bgParams.width,
+      height: bgParams.height,
+      rotate: bgParams.rotate,
       color: rgb(1, 1, 1),
       opacity: 1,
       borderWidth: 0
@@ -893,7 +1145,7 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
   const bleedPt = Math.max(8, Math.ceil(fontSizePt * 0.85));
   const patchXPt = boxXPt - bleedPt;
   const patchYPt = boxYPt - bleedPt;
-  const patchWPt = contentWPt + bleedPt * 2;
+  const patchWPt = textIntrinsicWPt + bleedPt * 2;
   const patchHPt = contentHPt + bleedPt * 2;
 
   const TARGET_SCALE = 9.0;
@@ -923,22 +1175,25 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
   const firstBaselineOffsetPt = padYPt + halfLeadingPt + ascentPt;
 
   lines.forEach((ln, idx) => {
-    const drawXPt = bleedPt + padXPt;
-    const drawYPt = bleedPt + firstBaselineOffsetPt + idx * lineHeightPt;
-    ctx.fillText(ln, drawXPt, drawYPt);
+    ctx.fillText(ln, bleedPt + padXPt, bleedPt + firstBaselineOffsetPt + idx * lineHeightPt);
   });
   ctx.restore();
 
   applyPdfInkCrispnessShader(ctx, canvasW, canvasH, obj.color || '#000000', edgeGamma);
 
   const pngImage = await pdfDoc.embedPng(offCanvas.toDataURL('image/png'));
-  const drawParams = visualRectToPdfImageParams(
-    patchXPt / baseW,
-    patchYPt / baseH,
-    patchWPt / baseW,
-    patchHPt / baseH,
+  const drawParams = rotatedVisualRectToPdfImageParams(
+    patchXPt,
+    patchYPt,
+    patchWPt,
+    patchHPt,
+    thetaDeg,
+    baseW,
+    baseH,
     box,
-    rot
+    pageRot,
+    cxPt,
+    cyPt
   );
   pdfPage.drawImage(pngImage, drawParams);
 }
@@ -962,7 +1217,6 @@ async function embedUltraCrispSymbolObject(pdfDoc, pdfPage, obj, baseW, baseH, b
   ctx.fillStyle = obj.color || '#000000';
   ctx.fillText(obj.symbol, canvasW / 2, canvasH / 2);
 
-  // Only apply flat RGB color lock if symbol is monochromatic glyph (not multicolor emoji like 📌/🔒)
   const symStr = obj.symbol || '';
   const isMulticolorEmoji = /[\u{1F300}-\u{1FAFF}]/u.test(symStr);
   if (!isMulticolorEmoji) {
@@ -976,19 +1230,12 @@ async function embedUltraCrispSymbolObject(pdfDoc, pdfPage, obj, baseW, baseH, b
     obj.wNorm,
     obj.hNorm,
     box,
-    rot
+    rot,
+    obj.rotation || 0
   );
   pdfPage.drawImage(pngImage, drawParams);
 }
 
-/**
- * Builds the final edited PDF bytes:
- * - Pencil & Highlighter strokes -> 100% Native PDF Vector Paths (infinite sharpness, pure color)
- * - Markup Shapes -> 100% Native PDF Vector Primitives (infinite sharpness, pure color)
- * - Text (Bengali & English) & Symbols -> 648 DPI (9x) Localized Patches with PDF Optical
- *   Stem-Darkening & Pure RGB Color Lock (matches real PDF vector text density & sharpness)
- * - Signatures -> Embedded directly at full native resolution (zero page-canvas re-rasterization)
- */
 async function buildEditedPdfBytes() {
   if (!state.pdfBytes) return null;
 
@@ -1037,12 +1284,12 @@ async function buildEditedPdfBytes() {
       }
     }
 
-    // 2. Placed Objects: Text (648 DPI Stem-Darkened), Shapes (Native Vector), Symbols (648 DPI), Signatures (Full Native HD)
+    // 2. Placed Objects (All supporting custom `obj.rotation`!)
     for (const obj of edits.objects) {
       if (obj.type === 'text') {
         await embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box, rot);
       } else if (obj.type === 'shape') {
-        drawMarkupShapeNativeVector(pdfPage, obj, box, rot, visW);
+        drawMarkupShapeNativeVector(pdfPage, obj, baseW, baseH, box, rot);
       } else if (obj.type === 'symbol') {
         await embedUltraCrispSymbolObject(pdfDoc, pdfPage, obj, baseW, baseH, box, rot);
       } else if (obj.type === 'signature') {
@@ -1053,7 +1300,8 @@ async function buildEditedPdfBytes() {
           obj.wNorm,
           obj.hNorm,
           box,
-          rot
+          rot,
+          obj.rotation || 0
         );
         pdfPage.drawImage(sigPng, drawParams);
       }
@@ -1175,9 +1423,13 @@ window.addEventListener('pointermove', (e) => {
 });
 
 window.addEventListener('pointerup', () => {
+  const wasDrawingOrErasing = isDrawing || isErasing;
   isDrawing = false;
   currentStroke = null;
   isErasing = false;
+  if (wasDrawingOrErasing) {
+    scheduleActiveThumbnailRefresh();
+  }
 });
 
 let eraserSnapshotPushed = false;
@@ -1335,7 +1587,8 @@ els.objectLayer.addEventListener('pointerdown', (e) => {
     hNorm: 0.02,
     color: state.activeColor,
     strokeNorm: strokePx / rect.width,
-    fill: els.shapeFillToggle.checked
+    fill: els.shapeFillToggle.checked,
+    rotation: 0
   };
 
   ensurePageEditSlot(state.currentPage).objects.push(creatingShapeObj);
@@ -1384,7 +1637,8 @@ window.addEventListener('pointerup', () => {
     }
     creatingShapeObj = null;
     shapeCreateStart = null;
-    setMode(null); // Switch back to Direct Manipulation so user can resize/drag immediately
+    setMode(null);
+    scheduleActiveThumbnailRefresh();
   }
 });
 
@@ -1430,11 +1684,13 @@ function addTextBoxObject(xNorm = 0.15, yNorm = 0.15, initialText = 'এখা�
     color: state.activeColor,
     bold: state.textBold,
     italic: state.textItalic,
-    bgFill: state.textBg
+    bgFill: state.textBg,
+    rotation: 0
   };
 
   ensurePageEditSlot(state.currentPage).objects.push(obj);
   renderPlacedObjects(obj.id, true);
+  scheduleActiveThumbnailRefresh();
 }
 
 function addSymbolObject(xNorm = 0.3, yNorm = 0.3) {
@@ -1454,11 +1710,13 @@ function addSymbolObject(xNorm = 0.3, yNorm = 0.3) {
     wNorm,
     hNorm,
     symbol: sym,
-    color: state.activeColor
+    color: state.activeColor,
+    rotation: 0
   };
 
   ensurePageEditSlot(state.currentPage).objects.push(obj);
   renderPlacedObjects(obj.id);
+  scheduleActiveThumbnailRefresh();
 }
 
 function addMarkupShapeQuick(shapeType) {
@@ -1487,7 +1745,8 @@ function addMarkupShapeQuick(shapeType) {
     hNorm,
     color: state.activeColor,
     strokeNorm: strokePx / rect.width,
-    fill: els.shapeFillToggle.checked
+    fill: els.shapeFillToggle.checked,
+    rotation: 0
   };
 
   ensurePageEditSlot(state.currentPage).objects.push(obj);
@@ -1500,13 +1759,25 @@ async function addSignatureObject(dataUrl) {
   pushUndoSnapshot(false);
   let wNorm = 0.24;
   let hNorm = 0.095;
+  let aspectRatio = 2.5; // naturalWidth / naturalHeight — strictly locked during resizing!
+
   try {
     const sigImg = await loadImageAsync(dataUrl);
+    const natW = sigImg.naturalWidth || 250;
+    const natH = sigImg.naturalHeight || 100;
+    aspectRatio = natW / natH;
+
     const layerW = els.objectLayer.clientWidth || 600;
     const layerH = els.objectLayer.clientHeight || 840;
-    const targetPxW = layerW * 0.24;
-    const aspect = (sigImg.naturalHeight || 100) / (sigImg.naturalWidth || 250);
-    const targetPxH = Math.min(layerH * 0.25, Math.max(24, targetPxW * aspect));
+    let targetPxW = layerW * 0.24;
+    let targetPxH = targetPxW / aspectRatio;
+
+    // If tall picture, fit proportionally without EVER squashing/flattening the aspect ratio!
+    if (targetPxH > layerH * 0.38) {
+      targetPxH = layerH * 0.38;
+      targetPxW = targetPxH * aspectRatio;
+    }
+
     wNorm = targetPxW / layerW;
     hNorm = targetPxH / layerH;
   } catch (_) {}
@@ -1518,12 +1789,15 @@ async function addSignatureObject(dataUrl) {
     yNorm: 0.68,
     wNorm,
     hNorm,
+    aspectRatio,
+    rotation: 0,
     dataUrl
   };
   ensurePageEditSlot(state.currentPage).objects.push(obj);
   setMode(null);
   renderPlacedObjects(obj.id);
-  showToast('Ultra-HD signature placed! Drag to move or resize from corner.');
+  scheduleActiveThumbnailRefresh();
+  showToast('Signature placed with locked aspect ratio! Drag corner to scale or top ↻ handle to rotate.');
 }
 
 function syncDomTextObjectsToState() {
@@ -1544,11 +1818,22 @@ function syncDomTextObjectsToState() {
   });
 }
 
+function syncRotationControlsWithSelected(id) {
+  if (!els.objRotationInput || !els.objRotationSlider) return;
+  const edits = state.pageEdits[state.currentPage];
+  const obj = edits && id ? edits.objects.find((o) => o.id === id) : null;
+  const deg = obj ? Math.round(obj.rotation || 0) : 0;
+  els.objRotationInput.value = deg;
+  const sliderVal = Math.max(-180, Math.min(180, ((deg + 180) % 360 + 360) % 360 - 180));
+  els.objRotationSlider.value = sliderVal;
+}
+
 function selectObject(id) {
   state.selectedObjectId = id;
   document.querySelectorAll('.placed-obj').forEach((el) => {
     el.classList.toggle('selected', el.dataset.id === id);
   });
+  syncRotationControlsWithSelected(id);
 }
 
 function createShapeSvgElement(obj, pxW, pxH) {
@@ -1643,6 +1928,7 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
     wrap.dataset.id = obj.id;
     wrap.style.left = obj.xNorm * layerW + 'px';
     wrap.style.top = obj.yNorm * layerH + 'px';
+    wrap.style.transform = `rotate(${obj.rotation || 0}deg)`;
 
     // Delete / Erase button on hover
     const delBtn = document.createElement('button');
@@ -1653,12 +1939,23 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
       e.stopPropagation();
       pushUndoSnapshot(false);
       edits.objects = edits.objects.filter((o) => o.id !== obj.id);
+      if (state.selectedObjectId === obj.id) state.selectedObjectId = null;
       renderPlacedObjects();
+      scheduleActiveThumbnailRefresh();
     });
     wrap.appendChild(delBtn);
 
+    // Interactive Green Rotation Handle + Stem for EVERY object (Text, Shapes, Symbols, Signatures)
+    const rotStem = document.createElement('div');
+    rotStem.className = 'obj-rotate-stem';
+    const rotHandle = document.createElement('div');
+    rotHandle.className = 'obj-rotate-handle';
+    rotHandle.textContent = '↻';
+    rotHandle.title = 'Drag to rotate freely (Hold Shift to snap 15°)';
+    wrap.append(rotStem, rotHandle);
+    makeRotatable(wrap, obj, rotHandle);
+
     if (obj.type === 'text') {
-      // Floating drag bar sits at top: -12px (outside flow) so text Y matches PDF export 1:1
       const dragBar = document.createElement('div');
       dragBar.className = 'obj-drag-bar';
       dragBar.title = 'Drag to move text box';
@@ -1685,10 +1982,21 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
         obj.text = content.innerText;
         obj.padXNorm = 4 / layerW;
         obj.padYNorm = 2 / layerH;
+        obj.lastWNorm = (content.offsetWidth || 80) / layerW;
+        obj.lastHNorm = (content.offsetHeight || 24) / layerH;
+        scheduleActiveThumbnailRefresh();
       });
 
       wrap.appendChild(content);
       makeDraggable(wrap, obj, dragBar);
+
+      // Measure initial unrotated offsetWidth/offsetHeight once mounted
+      requestAnimationFrame(() => {
+        if (content.offsetWidth > 0) {
+          obj.lastWNorm = content.offsetWidth / layerW;
+          obj.lastHNorm = content.offsetHeight / layerH;
+        }
+      });
 
       if (focusId === obj.id && focusEditable) {
         setTimeout(() => {
@@ -1709,7 +2017,7 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
       wrap.appendChild(resizeHandle);
 
       makeDraggable(wrap, obj, wrap);
-      makeResizable(wrap, obj, resizeHandle, obj.shape === 'square');
+      makeResizable(wrap, obj, resizeHandle, obj.shape === 'square' ? 1.0 : null);
     } else if (obj.type === 'symbol') {
       const pxW = obj.wNorm * layerW;
       const pxH = obj.hNorm * layerH;
@@ -1728,16 +2036,32 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
       wrap.appendChild(resizeHandle);
 
       makeDraggable(wrap, obj, wrap);
-      makeResizable(wrap, obj, resizeHandle, false, (nw, nh) => {
+      makeResizable(wrap, obj, resizeHandle, 1.0, (nw, nh) => {
         symEl.style.fontSize = Math.min(nw, nh) * 0.86 + 'px';
       });
     } else if (obj.type === 'signature') {
-      wrap.style.width = obj.wNorm * layerW + 'px';
-      wrap.style.height = obj.hNorm * layerH + 'px';
+      const pxW = obj.wNorm * layerW;
+      // Enforce true picture aspectRatio so signature NEVER looks flat or stretched!
+      const lockedAspect = obj.aspectRatio || (pxW / Math.max(16, obj.hNorm * layerH));
+      const pxH = pxW / lockedAspect;
+      obj.hNorm = pxH / layerH;
+
+      wrap.style.width = pxW + 'px';
+      wrap.style.height = pxH + 'px';
 
       const img = document.createElement('img');
       img.className = 'placed-sig-img';
       img.src = obj.dataUrl;
+      if (!obj.aspectRatio) {
+        img.onload = () => {
+          if (img.naturalWidth && img.naturalHeight) {
+            obj.aspectRatio = img.naturalWidth / img.naturalHeight;
+            const fixedH = (obj.wNorm * layerW) / obj.aspectRatio;
+            obj.hNorm = fixedH / layerH;
+            wrap.style.height = fixedH + 'px';
+          }
+        };
+      }
       wrap.appendChild(img);
 
       const resizeHandle = document.createElement('div');
@@ -1745,20 +2069,72 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
       wrap.appendChild(resizeHandle);
 
       makeDraggable(wrap, obj, wrap);
-      makeResizable(wrap, obj, resizeHandle);
+      makeResizable(wrap, obj, resizeHandle, lockedAspect);
     }
 
-    wrap.addEventListener('pointerdown', (e) => {
+    wrap.addEventListener('pointerdown', () => {
       if (state.mode === 'eraser') return;
       selectObject(obj.id);
     });
 
     els.objectLayer.appendChild(wrap);
   });
+
+  if (focusId) {
+    syncRotationControlsWithSelected(focusId);
+  }
+}
+
+function makeRotatable(containerEl, obj, handleEl) {
+  let rotating = false;
+  let centerClientX = 0;
+  let centerClientY = 0;
+  let startPointerAngle = 0;
+  let origRotation = 0;
+
+  handleEl.addEventListener('pointerdown', (e) => {
+    if (state.mode === 'eraser') return;
+    pushUndoSnapshot(false);
+    selectObject(obj.id);
+    rotating = true;
+
+    const r = containerEl.getBoundingClientRect();
+    centerClientX = r.left + r.width / 2;
+    centerClientY = r.top + r.height / 2;
+    startPointerAngle = (Math.atan2(e.clientY - centerClientY, e.clientX - centerClientX) * 180) / Math.PI;
+    origRotation = obj.rotation || 0;
+
+    e.stopPropagation();
+    e.preventDefault();
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!rotating) return;
+    const curAngle = (Math.atan2(e.clientY - centerClientY, e.clientX - centerClientX) * 180) / Math.PI;
+    let newRot = origRotation + (curAngle - startPointerAngle);
+    if (e.shiftKey) {
+      newRot = Math.round(newRot / 15) * 15;
+    } else {
+      newRot = Math.round(newRot);
+    }
+    // Normalize into [-180, 180] for clean display
+    newRot = ((((newRot + 180) % 360) + 360) % 360) - 180;
+    obj.rotation = newRot;
+    containerEl.style.transform = `rotate(${newRot}deg)`;
+    syncRotationControlsWithSelected(obj.id);
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (rotating) {
+      rotating = false;
+      scheduleActiveThumbnailRefresh();
+    }
+  });
 }
 
 function makeDraggable(containerEl, obj, handleEl) {
   let dragging = false;
+  let moved = false;
   let startX = 0;
   let startY = 0;
   let origLeft = 0;
@@ -1768,11 +2144,13 @@ function makeDraggable(containerEl, obj, handleEl) {
     if (state.mode === 'eraser') return;
     if (
       e.target.classList.contains('obj-delete-btn') ||
-      e.target.classList.contains('obj-resize-handle')
+      e.target.classList.contains('obj-resize-handle') ||
+      e.target.classList.contains('obj-rotate-handle')
     ) {
       return;
     }
     dragging = true;
+    moved = false;
     startX = e.clientX;
     startY = e.clientY;
     origLeft = parseFloat(containerEl.style.left) || 0;
@@ -1782,10 +2160,14 @@ function makeDraggable(containerEl, obj, handleEl) {
 
   window.addEventListener('pointermove', (e) => {
     if (!dragging) return;
+    if (!moved && (Math.abs(e.clientX - startX) > 2 || Math.abs(e.clientY - startY) > 2)) {
+      pushUndoSnapshot(false);
+      moved = true;
+    }
     const layerW = els.objectLayer.clientWidth;
     const layerH = els.objectLayer.clientHeight;
-    const nx = Math.max(0, Math.min(layerW - 18, origLeft + (e.clientX - startX)));
-    const ny = Math.max(0, Math.min(layerH - 18, origTop + (e.clientY - startY)));
+    const nx = Math.max(-20, Math.min(layerW - 14, origLeft + (e.clientX - startX)));
+    const ny = Math.max(-20, Math.min(layerH - 14, origTop + (e.clientY - startY)));
     containerEl.style.left = nx + 'px';
     containerEl.style.top = ny + 'px';
     obj.xNorm = nx / layerW;
@@ -1793,11 +2175,20 @@ function makeDraggable(containerEl, obj, handleEl) {
   });
 
   window.addEventListener('pointerup', () => {
-    dragging = false;
+    if (dragging) {
+      dragging = false;
+      if (moved) scheduleActiveThumbnailRefresh();
+    }
   });
 }
 
-function makeResizable(containerEl, obj, handleEl, lockSquare = false, onLiveResize = null) {
+/**
+ * Mouse Resizer with Locked Aspect Ratio Support (`lockedAspectRatio = width / height`)
+ * and Rotation-Aware Local Axis Projection!
+ * For signatures/pictures, `lockedAspectRatio` guarantees the image NEVER flattens or stretches
+ * no matter how large or small the user drags it!
+ */
+function makeResizable(containerEl, obj, handleEl, lockedAspectRatio = null, onLiveResize = null) {
   let resizing = false;
   let startX = 0;
   let startY = 0;
@@ -1806,6 +2197,7 @@ function makeResizable(containerEl, obj, handleEl, lockSquare = false, onLiveRes
 
   handleEl.addEventListener('pointerdown', (e) => {
     if (state.mode === 'eraser') return;
+    pushUndoSnapshot(false);
     resizing = true;
     startX = e.clientX;
     startY = e.clientY;
@@ -1818,13 +2210,27 @@ function makeResizable(containerEl, obj, handleEl, lockSquare = false, onLiveRes
     if (!resizing) return;
     const layerW = els.objectLayer.clientWidth;
     const layerH = els.objectLayer.clientHeight;
-    let nw = Math.max(20, origW + (e.clientX - startX));
-    let nh = Math.max(20, origH + (e.clientY - startY));
-    if (lockSquare) {
-      const side = Math.max(nw, nh);
-      nw = side;
-      nh = side;
+
+    // Project mouse delta onto the object's local rotated axes so resizing works smoothly at any angle!
+    const rad = ((obj.rotation || 0) * Math.PI) / 180;
+    const rawDx = e.clientX - startX;
+    const rawDy = e.clientY - startY;
+    const localDx = rawDx * Math.cos(rad) + rawDy * Math.sin(rad);
+    const localDy = -rawDx * Math.sin(rad) + rawDy * Math.cos(rad);
+
+    let nw = Math.max(18, origW + localDx);
+    let nh = Math.max(18, origH + localDy);
+
+    const activeAspect = obj.type === 'signature' ? (obj.aspectRatio || lockedAspectRatio) : lockedAspectRatio;
+    if (activeAspect && activeAspect > 0) {
+      // Scale uniformly along diagonal so large or small resizing keeps exact original proportions!
+      const scaleByW = nw / Math.max(1, origW);
+      const scaleByH = nh / Math.max(1, origH);
+      const uniformScale = Math.max(0.15, (scaleByW + scaleByH) / 2);
+      nw = Math.max(18, origW * uniformScale);
+      nh = Math.max(12, nw / activeAspect);
     }
+
     containerEl.style.width = nw + 'px';
     containerEl.style.height = nh + 'px';
     obj.wNorm = nw / layerW;
@@ -1838,7 +2244,10 @@ function makeResizable(containerEl, obj, handleEl, lockSquare = false, onLiveRes
   });
 
   window.addEventListener('pointerup', () => {
-    resizing = false;
+    if (resizing) {
+      resizing = false;
+      scheduleActiveThumbnailRefresh();
+    }
   });
 }
 
@@ -1991,9 +2400,14 @@ function rotateSinglePageEditsInPlace(pageNum, deltaAngle, oldAspectWOverH) {
   if (d === 0) return;
 
   const swappedAxes = d === 90 || d === 270;
+  // oldAspect = oldW / oldH. When 90°/270° rotates the page, newW = oldH and newH = oldW!
+  // To preserve exact physical size in PDF points (wPt = wNorm * W, hPt = hNorm * H) while
+  // visually rotating the object's orientation by +deltaAngle (`obj.rotation += deltaAngle`):
+  //   new_wNorm = (old_wNorm * oldW) / newW = old_wNorm * (oldW / oldH) = old_wNorm * oldAspectWOverH
+  //   new_hNorm = (old_hNorm * oldH) / newH = old_hNorm * (oldH / oldW) = old_hNorm / oldAspectWOverH
   const invAspect = swappedAxes ? 1 / oldAspectWOverH : 1;
 
-  // 1. Transform freehand pencil & highlighter strokes
+  // 1. Transform freehand pencil & highlighter strokes (points rotate visually with the page!)
   edits.strokes.forEach((stroke) => {
     stroke.points = stroke.points.map((pt) => transformPointByRotation(pt.x, pt.y, d));
     if (swappedAxes) {
@@ -2001,8 +2415,12 @@ function rotateSinglePageEditsInPlace(pageNum, deltaAngle, oldAspectWOverH) {
     }
   });
 
-  // 2. Transform live placed objects (Text, Shapes, Symbols, Signatures)
+  // 2. Visually rotate EVERY live object (Text, Signatures, Shapes, Symbols) by deltaAngle
+  //    around its page-mapped center while keeping it 100% non-permanent, editable & erasable!
   edits.objects.forEach((obj) => {
+    const rawNewRot = (obj.rotation || 0) + deltaAngle;
+    obj.rotation = ((((rawNewRot + 180) % 360) + 360) % 360) - 180;
+
     if (obj.type === 'text') {
       const oldW = obj.lastWNorm || 0.14;
       const oldH = obj.lastHNorm || obj.fontSizeNorm * 1.4;
@@ -2012,8 +2430,8 @@ function rotateSinglePageEditsInPlace(pageNum, deltaAngle, oldAspectWOverH) {
       const newW = swappedAxes ? oldW * oldAspectWOverH : oldW;
       const newH = swappedAxes ? oldH * invAspect : oldH;
 
-      obj.xNorm = Math.max(0.01, Math.min(0.92, centerNew.x - newW / 2));
-      obj.yNorm = Math.max(0.01, Math.min(0.92, centerNew.y - newH / 2));
+      obj.xNorm = centerNew.x - newW / 2;
+      obj.yNorm = centerNew.y - newH / 2;
 
       if (swappedAxes) {
         obj.fontSizeNorm = obj.fontSizeNorm * invAspect;
@@ -2023,18 +2441,19 @@ function rotateSinglePageEditsInPlace(pageNum, deltaAngle, oldAspectWOverH) {
         obj.lastHNorm = newH;
       }
     } else {
-      const c1 = transformPointByRotation(obj.xNorm, obj.yNorm, d);
-      const c2 = transformPointByRotation(obj.xNorm + obj.wNorm, obj.yNorm, d);
-      const c3 = transformPointByRotation(obj.xNorm, obj.yNorm + obj.hNorm, d);
-      const c4 = transformPointByRotation(obj.xNorm + obj.wNorm, obj.yNorm + obj.hNorm, d);
-      const minX = Math.min(c1.x, c2.x, c3.x, c4.x);
-      const maxX = Math.max(c1.x, c2.x, c3.x, c4.x);
-      const minY = Math.min(c1.y, c2.y, c3.y, c4.y);
-      const maxY = Math.max(c1.y, c2.y, c3.y, c4.y);
-      obj.xNorm = minX;
-      obj.yNorm = minY;
-      obj.wNorm = maxX - minX;
-      obj.hNorm = maxY - minY;
+      const oldW = obj.wNorm || 0.15;
+      const oldH = obj.hNorm || 0.1;
+      const centerOld = { x: obj.xNorm + oldW / 2, y: obj.yNorm + oldH / 2 };
+      const centerNew = transformPointByRotation(centerOld.x, centerOld.y, d);
+
+      const newW = swappedAxes ? oldW * oldAspectWOverH : oldW;
+      const newH = swappedAxes ? oldH * invAspect : oldH;
+
+      obj.xNorm = centerNew.x - newW / 2;
+      obj.yNorm = centerNew.y - newH / 2;
+      obj.wNorm = newW;
+      obj.hNorm = newH;
+
       if (obj.type === 'shape' && swappedAxes) {
         obj.strokeNorm = obj.strokeNorm * oldAspectWOverH;
       }
@@ -3416,6 +3835,72 @@ function updateSelectedObjectStyle() {
     obj.symbol = els.customSymbolInput.value || state.activeSymbol;
     renderPlacedObjects(obj.id);
   }
+  scheduleActiveThumbnailRefresh();
+}
+
+
+function applySelectedObjectRotation(newAngleDeg, pushUndo = true) {
+  const edits = state.pageEdits[state.currentPage];
+  if (!edits || !state.selectedObjectId) {
+    showToast('Select a text box, signature, shape, or symbol on the page first to rotate it.');
+    return;
+  }
+  const obj = edits.objects.find((o) => o.id === state.selectedObjectId);
+  if (!obj) return;
+  if (pushUndo) pushUndoSnapshot(false);
+
+  const normDeg = ((((Number(newAngleDeg) || 0) + 180) % 360) + 360) % 360 - 180;
+  obj.rotation = normDeg;
+
+  const domEl = els.objectLayer.querySelector(`.placed-obj[data-id="${obj.id}"]`);
+  if (domEl) {
+    domEl.style.transform = `rotate(${normDeg}deg)`;
+  }
+  syncRotationControlsWithSelected(obj.id);
+  scheduleActiveThumbnailRefresh();
+}
+
+if (els.objRotationInput) {
+  els.objRotationInput.addEventListener('change', (e) => {
+    applySelectedObjectRotation(Number(e.target.value) || 0, true);
+  });
+}
+if (els.objRotationSlider) {
+  let sliderUndoPushed = false;
+  els.objRotationSlider.addEventListener('pointerdown', () => {
+    sliderUndoPushed = false;
+  });
+  els.objRotationSlider.addEventListener('input', (e) => {
+    applySelectedObjectRotation(Number(e.target.value) || 0, !sliderUndoPushed);
+    sliderUndoPushed = true;
+  });
+}
+if (els.btnObjRotLeft) {
+  els.btnObjRotLeft.addEventListener('click', () => {
+    const edits = state.pageEdits[state.currentPage];
+    const obj = edits?.objects.find((o) => o.id === state.selectedObjectId);
+    if (!obj) {
+      showToast('Select an item on the page first to rotate it.');
+      return;
+    }
+    applySelectedObjectRotation((obj.rotation || 0) - 90, true);
+  });
+}
+if (els.btnObjRotRight) {
+  els.btnObjRotRight.addEventListener('click', () => {
+    const edits = state.pageEdits[state.currentPage];
+    const obj = edits?.objects.find((o) => o.id === state.selectedObjectId);
+    if (!obj) {
+      showToast('Select an item on the page first to rotate it.');
+      return;
+    }
+    applySelectedObjectRotation((obj.rotation || 0) + 90, true);
+  });
+}
+if (els.btnObjRotReset) {
+  els.btnObjRotReset.addEventListener('click', () => {
+    applySelectedObjectRotation(0, true);
+  });
 }
 
 els.activeColorPicker.addEventListener('input', (e) => {
@@ -3615,6 +4100,7 @@ document.getElementById('btnUndoPage').addEventListener('click', async () => {
       await loadPdfFromBytes(new Uint8Array(snap.pdfBytes), state.fileName, false);
     } else {
       await renderCurrentPage();
+      scheduleActiveThumbnailRefresh();
     }
     showToast('Undid last action.');
     return;
@@ -3635,6 +4121,7 @@ document.getElementById('btnUndoPage').addEventListener('click', async () => {
     edits.strokes.pop();
     redrawStrokes();
   }
+  scheduleActiveThumbnailRefresh();
 });
 
 document.getElementById('btnResetDoc').addEventListener('click', async () => {
@@ -3655,6 +4142,7 @@ document.getElementById('btnClearPage').addEventListener('click', () => {
   state.pageEdits[state.currentPage] = { strokes: [], objects: [] };
   redrawStrokes();
   renderPlacedObjects();
+  scheduleActiveThumbnailRefresh();
   showToast(`Cleared all edits on Page ${state.currentPage}.`);
 });
 
