@@ -25,11 +25,14 @@ if (window.pdfjsLib) {
     'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 }
 
-const { PDFDocument, rgb, degrees, LineCapStyle } = window.PDFLib;
+const { PDFDocument, StandardFonts, rgb, degrees, LineCapStyle } = window.PDFLib;
 
 /* ==================== APPLICATION STATE ==================== */
 const state = {
   pdfBytes: null,
+  originalPdfBytes: null, // Pristine copy of opened PDF for instant Reset Doc
+  undoStack: [],          // Full non-destructive history across edits, erase, clear & rotations
+  textWeightMode: 'vector-regular', // 'vector-regular' | '300'
   pdfJsDoc: null,
   fileName: 'document.pdf',
   currentPage: 1,
@@ -99,6 +102,7 @@ const els = {
   shapeStrokeInput: document.getElementById('shapeStrokeInput'),
   shapeFillToggle: document.getElementById('shapeFillToggle'),
   textFontSelect: document.getElementById('textFontSelect'),
+  textWeightSelect: document.getElementById('textWeightSelect'),
   textSizeInput: document.getElementById('textSizeInput'),
   btnTextBold: document.getElementById('btnTextBold'),
   btnTextItalic: document.getElementById('btnTextItalic'),
@@ -139,6 +143,23 @@ function ensurePageEditSlot(pageNum) {
   return state.pageEdits[pageNum];
 }
 
+function clonePageEdits(pageEditsObj) {
+  return JSON.parse(JSON.stringify(pageEditsObj || {}));
+}
+
+function pushUndoSnapshot(includePdfBytes = false) {
+  if (!state.pdfBytes) return;
+  syncDomTextObjectsToState();
+  state.undoStack.push({
+    pdfBytes: includePdfBytes ? new Uint8Array(state.pdfBytes) : null,
+    currentPage: state.currentPage,
+    pageEdits: clonePageEdits(state.pageEdits)
+  });
+  if (state.undoStack.length > 45) {
+    state.undoStack.shift();
+  }
+}
+
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -168,6 +189,8 @@ function closeCurrentFileForFreshPage() {
     try { state.pdfJsDoc.destroy(); } catch (_) {}
   }
   state.pdfBytes = null;
+  state.originalPdfBytes = null;
+  state.undoStack = [];
   state.pdfJsDoc = null;
   state.fileName = 'document.pdf';
   state.currentPage = 1;
@@ -224,6 +247,8 @@ async function loadPdfFromBytes(uint8Array, fileName = 'document.pdf', resetEdit
     state.fileName = fileName;
 
     if (resetEdits) {
+      state.originalPdfBytes = new Uint8Array(uint8Array);
+      state.undoStack = [];
       state.pageEdits = {};
       state.currentPage = 1;
     } else if (state.currentPage > state.totalPages) {
@@ -397,8 +422,9 @@ async function reorderSidebarPage(fromPage1, targetPage1, insertBefore) {
   if (!state.pdfBytes || fromPage1 === targetPage1) return;
   try {
     setLoading(true, `Moving Page ${fromPage1}...`);
-    await commitAnnotationsIfAny();
+    pushUndoSnapshot(true);
 
+    const oldEdits = clonePageEdits(state.pageEdits);
     const srcDoc = await PDFDocument.load(state.pdfBytes);
     const total = srcDoc.getPageCount();
     const order = [];
@@ -415,9 +441,18 @@ async function reorderSidebarPage(fromPage1, targetPage1, insertBefore) {
     const copied = await outDoc.copyPages(srcDoc, order);
     copied.forEach((pg) => outDoc.addPage(pg));
 
+    // Remap pageEdits to new page positions so edits NEVER get permanently baked on reorder!
+    const remappedEdits = {};
+    order.forEach((oldZeroIdx, newZeroIdx) => {
+      if (oldEdits[oldZeroIdx + 1]) {
+        remappedEdits[newZeroIdx + 1] = oldEdits[oldZeroIdx + 1];
+      }
+    });
+
     const saved = await outDoc.save();
+    state.pageEdits = remappedEdits;
     state.currentPage = targetIdx + 1;
-    await loadPdfFromBytes(saved, state.fileName, true);
+    await loadPdfFromBytes(saved, state.fileName, false);
     showToast(`Moved Page ${fromPage1} to position ${state.currentPage}.`);
   } catch (err) {
     console.error(err);
@@ -436,7 +471,7 @@ els.sidebarAddPdfInput.addEventListener('change', async (e) => {
     const outDoc = await PDFDocument.create();
 
     if (state.pdfBytes) {
-      await commitAnnotationsIfAny();
+      pushUndoSnapshot(true);
       const curDoc = await PDFDocument.load(state.pdfBytes);
       const curPages = await outDoc.copyPages(curDoc, curDoc.getPageIndices());
       curPages.forEach((pg) => outDoc.addPage(pg));
@@ -491,82 +526,19 @@ function parseHexColor(hex) {
  * Web fonts like Noto Sans Bengali & Inter at 400 look thinner than PDF viewer stem-darkened
  * vector fonts; weight 500 matches native PDF text stroke density without changing bold (700).
  */
-function getOpticalNormalWeight() {
-  // Always use true 400 Regular weight when Bold is not selected so stroke thickness
-  // matches native PDF Regular fonts (Calibri, Arial, Helvetica, Nirmala UI) 1:1.
-  return '400';
+function getOpticalNormalWeight(obj) {
+  if (obj && obj.bold) return '700';
+  const mode = (obj && obj.weightMode) || state.textWeightMode || 'vector-regular';
+  return mode === '300' ? '300' : '400';
 }
 
 /**
- * Maps a normalized visual point (u, v) in [0..1] (top-left origin of rotated viewport)
- * to exact PDF page CropBox coordinates (bottom-left origin) across 0°, 90°, 180°, 270°.
+ * Compensates for sRGB alpha-compositing edge darkening on transparent PNG glyphs.
+ * In PDF viewers, linear alpha blending over white paper darkens 50%-coverage edge pixels
+ * perceptually (~22% thicker appearance). Applying gamma > 1.0 (1.42 for Regular, 1.58 for
+ * Extra-Slim 300) restores true native vector stroke slenderness while keeping pure RGB ink!
  */
-function visualPointToPdf(u, v, box, rot) {
-  const bx = box.x;
-  const by = box.y;
-  const bw = box.width;
-  const bh = box.height;
-  if (rot === 0) {
-    return { x: bx + u * bw, y: by + (1 - v) * bh };
-  } else if (rot === 90) {
-    return { x: bx + v * bw, y: by + u * bh };
-  } else if (rot === 180) {
-    return { x: bx + (1 - u) * bw, y: by + v * bh };
-  } else {
-    return { x: bx + (1 - v) * bw, y: by + (1 - u) * bh };
-  }
-}
-
-/**
- * Maps a normalized visual rectangle [xNorm, yNorm, wNorm, hNorm] to exact pdf-lib
- * drawImage({ x, y, width, height, rotate }) parameters across 0°, 90°, 180°, 270°.
- */
-function visualRectToPdfImageParams(xNorm, yNorm, wNorm, hNorm, box, rot) {
-  const bx = box.x;
-  const by = box.y;
-  const bw = box.width;
-  const bh = box.height;
-  if (rot === 0) {
-    return {
-      x: bx + xNorm * bw,
-      y: by + (1 - (yNorm + hNorm)) * bh,
-      width: wNorm * bw,
-      height: hNorm * bh,
-      rotate: degrees(0)
-    };
-  } else if (rot === 90) {
-    return {
-      x: bx + (yNorm + hNorm) * bw,
-      y: by + xNorm * bh,
-      width: wNorm * bh,
-      height: hNorm * bw,
-      rotate: degrees(90)
-    };
-  } else if (rot === 180) {
-    return {
-      x: bx + (1 - xNorm) * bw,
-      y: by + (yNorm + hNorm) * bh,
-      width: wNorm * bw,
-      height: hNorm * bh,
-      rotate: degrees(180)
-    };
-  } else {
-    return {
-      x: bx + (1 - (yNorm + hNorm)) * bw,
-      y: by + (1 - xNorm) * bh,
-      width: wNorm * bh,
-      height: hNorm * bw,
-      rotate: degrees(270)
-    };
-  }
-}
-
-/**
- * Applies PDF Optical Stem-Darkening & Pure RGB Color Lock to a localized high-DPI text/symbol
- * canvas. Eliminates HTML5 Canvas linear-alpha edge washout and premultiplied RGB dulling so
- * black (#000000) and colored glyphs render with 100% native PDF vector contrast & sharpness.
- */
-function applyPdfInkCrispnessShader(ctx, width, height, targetHexColor) {
+function applyPdfInkCrispnessShader(ctx, width, height, targetHexColor, edgeGamma = 1.42) {
   const { r: tr, g: tg, b: tb } = parseHexColor(targetHexColor);
   const imgData = ctx.getImageData(0, 0, width, height);
   const d = imgData.data;
@@ -575,17 +547,14 @@ function applyPdfInkCrispnessShader(ctx, width, height, targetHexColor) {
     const a = d[i + 3];
     if (a === 0) continue;
 
-    // Lock RGB channels to 100% pure un-faded target ink color (#000000 or selected color)
-    // while preserving natural anti-aliased glyph edge alpha so strokes never look bold or bloated!
     d[i] = tr;
     d[i + 1] = tg;
     d[i + 2] = tb;
 
-    // Only snap near-opaque interior core pixels (>= 242) to 255; leave natural smooth edges untouched
-    if (a >= 242) {
-      d[i + 3] = 255;
+    if (edgeGamma === 1.0) {
+      d[i + 3] = a >= 245 ? 255 : a;
     } else {
-      d[i + 3] = a;
+      d[i + 3] = Math.round(Math.pow(a / 255, edgeGamma) * 255);
     }
   }
 
@@ -593,8 +562,7 @@ function applyPdfInkCrispnessShader(ctx, width, height, targetHexColor) {
 }
 
 /**
- * Draws a Markup Shape (Rectangle, Square, Circle/Ellipse, Arrow, Parallel Lines)
- * as 100% Native PDF Vector Graphics (infinite resolution, zero blur, pure RGB color).
+ * Draws Markup Shapes as 100% Native PDF Vector Graphics.
  */
 function drawMarkupShapeNativeVector(pdfPage, obj, box, rot, visW) {
   const { pdfRgb } = parseHexColor(obj.color);
@@ -712,21 +680,117 @@ function drawMarkupShapeNativeVector(pdfPage, obj, box, rot, visW) {
 }
 
 /**
- * Renders a single Text Box (Bengali & English) at Ultra-HD 648 DPI (9x localized scale)
- * with exact baseline positioning, PDF optical stem-darkening, pure RGB color lock, and
- * optional native vector white background rectangle.
+ * True Native PDF Font Weight Engine:
+ * 1) For pure English / Latin / digits / punctuation in 'vector-regular' (or Bold) mode:
+ *    Embeds 100% Native PDF Vector Fonts (StandardFonts.Helvetica / TimesRoman / Courier)
+ *    via `pdfPage.drawText(...)` — zero rasterization, zero bold vibe, identical to real PDF text!
+ * 2) For Bengali (বাংলা), mixed scripts, or explicit '300' Extra-Slim Light mode:
+ *    Renders a 648-DPI localized canvas with light/regular weight and sRGB edge-gamma calibration
+ *    (gamma 1.44–1.58) so strokes have the exact same slender weight as native PDF vector text.
  */
 async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box, rot) {
   if (!obj.text || !obj.text.trim()) return;
 
   const fontSizePt = Math.max(4, obj.fontSizeNorm * baseH);
-  const weight = obj.bold ? '700' : getOpticalNormalWeight(obj.fontFamily);
-  const style = obj.italic ? 'italic' : 'normal';
   const lines = obj.text.replace(/\r\n/g, '\n').split('\n');
   const lineHeightPt = fontSizePt * 1.25;
 
   const padXPt = (obj.padXNorm !== undefined ? obj.padXNorm : 4 / 680) * baseW;
   const padYPt = (obj.padYNorm !== undefined ? obj.padYNorm : 2 / 960) * baseH;
+  const boxXPt = obj.xNorm * baseW;
+  const boxYPt = obj.yNorm * baseH;
+
+  const weightMode = obj.weightMode || 'vector-regular';
+  const isPureWinAnsiLatin = /^[\x20-\x7E\u00A0-\u00FF\r\n]+$/.test(obj.text);
+
+  // Path A: 100% Native PDF Vector Text for English / Numbers / Punctuation
+  if (isPureWinAnsiLatin && (weightMode === 'vector-regular' || obj.bold)) {
+    const fam = obj.fontFamily || '';
+    let stdFontName = StandardFonts.Helvetica;
+    if (/Courier/i.test(fam)) {
+      stdFontName = obj.bold
+        ? obj.italic
+          ? StandardFonts.CourierBoldOblique
+          : StandardFonts.CourierBold
+        : obj.italic
+        ? StandardFonts.CourierOblique
+        : StandardFonts.Courier;
+    } else if (/Times|Georgia|serif/i.test(fam) && !/sans-serif/i.test(fam)) {
+      stdFontName = obj.bold
+        ? obj.italic
+          ? StandardFonts.TimesRomanBoldItalic
+          : StandardFonts.TimesRomanBold
+        : obj.italic
+        ? StandardFonts.TimesRomanItalic
+        : StandardFonts.TimesRoman;
+    } else {
+      stdFontName = obj.bold
+        ? obj.italic
+          ? StandardFonts.HelveticaBoldOblique
+          : StandardFonts.HelveticaBold
+        : obj.italic
+        ? StandardFonts.HelveticaOblique
+        : StandardFonts.Helvetica;
+    }
+
+    const pdfFont = await pdfDoc.embedFont(stdFontName);
+    const { pdfRgb } = parseHexColor(obj.color || '#000000');
+
+    let maxLineWPt = 10;
+    lines.forEach((ln) => {
+      const w = pdfFont.widthOfTextAtSize(ln, fontSizePt);
+      if (w > maxLineWPt) maxLineWPt = w;
+    });
+
+    const contentWPt = maxLineWPt + padXPt * 2;
+    const contentHPt = lines.length * lineHeightPt + padYPt * 2;
+
+    if (obj.bgFill) {
+      const pTL = visualPointToPdf(boxXPt / baseW, boxYPt / baseH, box, rot);
+      const pBR = visualPointToPdf(
+        (boxXPt + contentWPt) / baseW,
+        (boxYPt + contentHPt) / baseH,
+        box,
+        rot
+      );
+      pdfPage.drawRectangle({
+        x: Math.min(pTL.x, pBR.x),
+        y: Math.min(pTL.y, pBR.y),
+        width: Math.abs(pBR.x - pTL.x),
+        height: Math.abs(pBR.y - pTL.y),
+        color: rgb(1, 1, 1),
+        opacity: 1,
+        borderWidth: 0
+      });
+    }
+
+    const ascentPt = pdfFont.heightAtSize(fontSizePt, { descender: false });
+    const fullHeightPt = pdfFont.heightAtSize(fontSizePt, { descender: true });
+    const halfLeadingPt = (lineHeightPt - fullHeightPt) / 2;
+    const firstBaselineOffsetPt = padYPt + halfLeadingPt + ascentPt;
+
+    lines.forEach((ln, idx) => {
+      if (!ln) return;
+      const u = (boxXPt + padXPt) / baseW;
+      const v = (boxYPt + firstBaselineOffsetPt + idx * lineHeightPt) / baseH;
+      const pt = visualPointToPdf(u, v, box, rot);
+      pdfPage.drawText(ln, {
+        x: pt.x,
+        y: pt.y,
+        size: fontSizePt,
+        font: pdfFont,
+        color: pdfRgb,
+        rotate: degrees(rot)
+      });
+    });
+    return;
+  }
+
+  // Path B: Bengali (বাংলা), Mixed Script, or Extra-Slim Light (300) Mode
+  // Use light/slim optical weight + sRGB gamma compensation so PNG anti-aliasing never looks bold!
+  const weight = obj.bold ? '700' : '300';
+  const style = obj.italic ? 'italic' : 'normal';
+  const edgeGamma = obj.bold ? 1.0 : weightMode === '300' ? 1.58 : 1.44;
 
   const measureCanvas = document.createElement('canvas');
   measureCanvas.width = 16;
@@ -740,8 +804,6 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
     if (w > maxLineWPt) maxLineWPt = w;
   });
 
-  const boxXPt = obj.xNorm * baseW;
-  const boxYPt = obj.yNorm * baseH;
   const contentWPt = maxLineWPt + padXPt * 2;
   const contentHPt = lines.length * lineHeightPt + padYPt * 2;
 
@@ -803,7 +865,7 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
   });
   ctx.restore();
 
-  applyPdfInkCrispnessShader(ctx, canvasW, canvasH, obj.color || '#000000');
+  applyPdfInkCrispnessShader(ctx, canvasW, canvasH, obj.color || '#000000', edgeGamma);
 
   const pngImage = await pdfDoc.embedPng(offCanvas.toDataURL('image/png'));
   const drawParams = visualRectToPdfImageParams(
@@ -817,9 +879,6 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
   pdfPage.drawImage(pngImage, drawParams);
 }
 
-/**
- * Renders a Colored Symbol Stamp at Ultra-HD 648 DPI (9x localized scale) with pure color lock.
- */
 async function embedUltraCrispSymbolObject(pdfDoc, pdfPage, obj, baseW, baseH, box, rot) {
   const boxWPt = Math.max(6, obj.wNorm * baseW);
   const boxHPt = Math.max(6, obj.hNorm * baseH);
@@ -1018,6 +1077,7 @@ let isErasing = false;
 
 els.drawCanvas.addEventListener('pointerdown', (e) => {
   if (state.mode !== 'pencil' || !state.pdfJsDoc) return;
+  pushUndoSnapshot(false);
   isDrawing = true;
   const rect = els.drawCanvas.getBoundingClientRect();
   const brushPx = Number(els.brushSizeRange.value);
@@ -1056,11 +1116,14 @@ window.addEventListener('pointerup', () => {
   isErasing = false;
 });
 
-// Universal Eraser on objectLayer: erases placed objects AND pencil strokes!
+let eraserSnapshotPushed = false;
+
+// Universal Eraser on objectLayer: erases placed objects AND pencil strokes (even after rotation)!
 els.objectLayer.addEventListener('pointerdown', (e) => {
   if (!state.pdfJsDoc) return;
   if (state.mode === 'eraser') {
     isErasing = true;
+    eraserSnapshotPushed = false;
     eraseAtClientPoint(e.clientX, e.clientY);
     e.stopPropagation();
     e.preventDefault();
@@ -1078,20 +1141,39 @@ function eraseAtClientPoint(clientX, clientY) {
 
   const xNorm = (clientX - rect.left) / rect.width;
   const yNorm = (clientY - rect.top) / rect.height;
+  const padPx = Math.max(10, Number(els.brushSizeRange.value) * 1.8);
   const radiusNormX = Math.max(12, Number(els.brushSizeRange.value) * 2.2) / rect.width;
   const radiusNormY = Math.max(12, Number(els.brushSizeRange.value) * 2.2) / rect.height;
 
-  // 1. Check DOM Placed Objects (Text, Markup Shapes, Symbols, Signatures)
-  let removedObj = false;
+  // 1. Check DOM Placed Objects via direct hit AND bounding-box overlap (100% reliable after rotation)
+  const hitIds = new Set();
   const domTarget = document.elementFromPoint(clientX, clientY);
   const placedWrap = domTarget ? domTarget.closest('.placed-obj') : null;
   if (placedWrap && placedWrap.dataset.id) {
-    const targetId = placedWrap.dataset.id;
-    const beforeLen = edits.objects.length;
-    edits.objects = edits.objects.filter((o) => o.id !== targetId);
-    if (edits.objects.length !== beforeLen) {
-      removedObj = true;
+    hitIds.add(placedWrap.dataset.id);
+  }
+
+  els.objectLayer.querySelectorAll('.placed-obj').forEach((el) => {
+    const b = el.getBoundingClientRect();
+    if (
+      clientX >= b.left - padPx * 0.4 &&
+      clientX <= b.right + padPx * 0.4 &&
+      clientY >= b.top - padPx * 0.4 &&
+      clientY <= b.bottom + padPx * 0.4
+    ) {
+      if (el.dataset.id) hitIds.add(el.dataset.id);
     }
+  });
+
+  let removedObj = false;
+  if (hitIds.size > 0) {
+    if (!eraserSnapshotPushed) {
+      pushUndoSnapshot(false);
+      eraserSnapshotPushed = true;
+    }
+    const beforeLen = edits.objects.length;
+    edits.objects = edits.objects.filter((o) => !hitIds.has(o.id));
+    removedObj = edits.objects.length !== beforeLen;
   }
 
   if (removedObj) {
@@ -1100,7 +1182,7 @@ function eraseAtClientPoint(clientX, clientY) {
 
   // 2. Check Freehand Pencil / Highlighter Strokes within eraser radius
   const beforeStrokes = edits.strokes.length;
-  edits.strokes = edits.strokes.filter((stroke) => {
+  const remainingStrokes = edits.strokes.filter((stroke) => {
     for (let i = 0; i < stroke.points.length; i++) {
       const pt = stroke.points[i];
       const dx = (pt.x - xNorm) / radiusNormX;
@@ -1122,7 +1204,12 @@ function eraseAtClientPoint(clientX, clientY) {
     return true;
   });
 
-  if (edits.strokes.length !== beforeStrokes) {
+  if (remainingStrokes.length !== beforeStrokes) {
+    if (!eraserSnapshotPushed) {
+      pushUndoSnapshot(false);
+      eraserSnapshotPushed = true;
+    }
+    edits.strokes = remainingStrokes;
     redrawStrokes();
   }
 }
@@ -1166,6 +1253,7 @@ let shapeCreateStart = null;
 els.objectLayer.addEventListener('pointerdown', (e) => {
   if (!state.pdfJsDoc || state.mode !== 'markup') return;
   if (e.target !== els.objectLayer) return;
+  pushUndoSnapshot(false);
 
   const rect = els.objectLayer.getBoundingClientRect();
   const startX = (e.clientX - rect.left) / rect.width;
@@ -1260,6 +1348,7 @@ function addTextBoxObject(xNorm = 0.15, yNorm = 0.15, initialText = 'এখা�
     showToast('Open a PDF first to add text.');
     return;
   }
+  pushUndoSnapshot(false);
   const rect = els.objectLayer.getBoundingClientRect();
   const fontSizePx = Number(els.textSizeInput.value) || 20;
 
@@ -1270,6 +1359,7 @@ function addTextBoxObject(xNorm = 0.15, yNorm = 0.15, initialText = 'এখা�
     yNorm: Math.min(0.9, Math.max(0.01, yNorm)),
     text: initialText,
     fontFamily: els.textFontSelect.value,
+    weightMode: els.textWeightSelect ? els.textWeightSelect.value : state.textWeightMode,
     fontSizeNorm: fontSizePx / rect.height,
     padXNorm: 4 / rect.width,
     padYNorm: 2 / rect.height,
@@ -1285,6 +1375,7 @@ function addTextBoxObject(xNorm = 0.15, yNorm = 0.15, initialText = 'এখা�
 
 function addSymbolObject(xNorm = 0.3, yNorm = 0.3) {
   if (!state.pdfJsDoc) return;
+  pushUndoSnapshot(false);
   const rect = els.objectLayer.getBoundingClientRect();
   const sym = els.customSymbolInput.value || state.activeSymbol || '✓';
   const sizePx = Number(els.symbolSizeInput.value) || 38;
@@ -1311,6 +1402,7 @@ function addMarkupShapeQuick(shapeType) {
     showToast('Open a PDF first to place markup shapes.');
     return;
   }
+  pushUndoSnapshot(false);
   const rect = els.objectLayer.getBoundingClientRect();
   const strokePx = Number(els.shapeStrokeInput.value) || 3;
   const wNorm = 0.2;
@@ -1341,6 +1433,7 @@ function addMarkupShapeQuick(shapeType) {
 
 async function addSignatureObject(dataUrl) {
   if (!state.pdfJsDoc) return;
+  pushUndoSnapshot(false);
   let wNorm = 0.24;
   let hNorm = 0.095;
   try {
@@ -1381,6 +1474,8 @@ function syncDomTextObjectsToState() {
       found.text = el.innerText;
       found.padXNorm = 4 / layerW;
       found.padYNorm = 2 / layerH;
+      found.lastWNorm = (el.offsetWidth || 80) / layerW;
+      found.lastHNorm = (el.offsetHeight || 24) / layerH;
     }
   });
 }
@@ -1492,6 +1587,7 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
     delBtn.title = 'Erase / Delete';
     delBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      pushUndoSnapshot(false);
       edits.objects = edits.objects.filter((o) => o.id !== obj.id);
       renderPlacedObjects();
     });
@@ -1512,7 +1608,7 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
       content.style.fontFamily = obj.fontFamily;
       content.style.fontSize = obj.fontSizeNorm * layerH + 'px';
       content.style.color = obj.color;
-      content.style.fontWeight = obj.bold ? '700' : getOpticalNormalWeight(obj.fontFamily);
+      content.style.fontWeight = obj.bold ? '700' : getOpticalNormalWeight(obj);
       content.style.fontStyle = obj.italic ? 'italic' : 'normal';
       content.style.backgroundColor = obj.bgFill ? '#ffffff' : 'transparent';
 
@@ -1735,7 +1831,32 @@ document.getElementById('btnApplyCrop').addEventListener('click', async () => {
   if (!state.pdfBytes || !state.cropRect) return;
   try {
     setLoading(true, 'Cropping PDF page...');
-    await commitAnnotationsIfAny();
+    pushUndoSnapshot(true);
+    // Remap current page live edits into cropped sub-rectangle instead of flattening!
+    const cr = state.cropRect;
+    const curEdits = state.pageEdits[state.currentPage];
+    if (curEdits) {
+      curEdits.strokes.forEach((st) => {
+        st.points = st.points.map((pt) => ({
+          x: (pt.x - cr.x) / cr.w,
+          y: (pt.y - cr.y) / cr.h
+        }));
+        st.widthNorm = st.widthNorm / cr.w;
+      });
+      curEdits.objects.forEach((ob) => {
+        ob.xNorm = (ob.xNorm - cr.x) / cr.w;
+        ob.yNorm = (ob.yNorm - cr.y) / cr.h;
+        if (ob.type === 'text') {
+          ob.fontSizeNorm = ob.fontSizeNorm / cr.h;
+          if (ob.padXNorm) ob.padXNorm = ob.padXNorm / cr.w;
+          if (ob.padYNorm) ob.padYNorm = ob.padYNorm / cr.h;
+        } else {
+          ob.wNorm = ob.wNorm / cr.w;
+          ob.hNorm = ob.hNorm / cr.h;
+          if (ob.strokeNorm) ob.strokeNorm = ob.strokeNorm / cr.w;
+        }
+      });
+    }
 
     const pdfDoc = await PDFDocument.load(state.pdfBytes);
     const page = pdfDoc.getPages()[state.currentPage - 1];
@@ -1786,30 +1907,122 @@ document.getElementById('btnApplyCrop').addEventListener('click', async () => {
 
 document.getElementById('btnCancelCrop').addEventListener('click', () => setMode(null));
 
+function transformPointByRotation(u, v, deltaAngle) {
+  const d = ((deltaAngle % 360) + 360) % 360;
+  if (d === 90) return { x: 1 - v, y: u };
+  if (d === 270) return { x: v, y: 1 - u };
+  if (d === 180) return { x: 1 - u, y: 1 - v };
+  return { x: u, y: v };
+}
+
+/**
+ * Non-destructively rotates all live edits (Text boxes, Pencil strokes, Markup shapes,
+ * Symbols, Signatures) on a page when the page is rotated, keeping them 100% live,
+ * editable, erasable, undoable, and clearable!
+ */
+function rotateSinglePageEditsInPlace(pageNum, deltaAngle, oldAspectWOverH) {
+  const edits = state.pageEdits[pageNum];
+  if (!edits) return;
+  const d = ((deltaAngle % 360) + 360) % 360;
+  if (d === 0) return;
+
+  const swappedAxes = d === 90 || d === 270;
+  const invAspect = swappedAxes ? 1 / oldAspectWOverH : 1;
+
+  // 1. Transform freehand pencil & highlighter strokes
+  edits.strokes.forEach((stroke) => {
+    stroke.points = stroke.points.map((pt) => transformPointByRotation(pt.x, pt.y, d));
+    if (swappedAxes) {
+      stroke.widthNorm = stroke.widthNorm * oldAspectWOverH;
+    }
+  });
+
+  // 2. Transform live placed objects (Text, Shapes, Symbols, Signatures)
+  edits.objects.forEach((obj) => {
+    if (obj.type === 'text') {
+      const oldW = obj.lastWNorm || 0.14;
+      const oldH = obj.lastHNorm || obj.fontSizeNorm * 1.4;
+      const centerOld = { x: obj.xNorm + oldW / 2, y: obj.yNorm + oldH / 2 };
+      const centerNew = transformPointByRotation(centerOld.x, centerOld.y, d);
+
+      const newW = swappedAxes ? oldW * oldAspectWOverH : oldW;
+      const newH = swappedAxes ? oldH * invAspect : oldH;
+
+      obj.xNorm = Math.max(0.01, Math.min(0.92, centerNew.x - newW / 2));
+      obj.yNorm = Math.max(0.01, Math.min(0.92, centerNew.y - newH / 2));
+
+      if (swappedAxes) {
+        obj.fontSizeNorm = obj.fontSizeNorm * invAspect;
+        if (obj.padXNorm !== undefined) obj.padXNorm = obj.padXNorm * oldAspectWOverH;
+        if (obj.padYNorm !== undefined) obj.padYNorm = obj.padYNorm * invAspect;
+        obj.lastWNorm = newW;
+        obj.lastHNorm = newH;
+      }
+    } else {
+      const c1 = transformPointByRotation(obj.xNorm, obj.yNorm, d);
+      const c2 = transformPointByRotation(obj.xNorm + obj.wNorm, obj.yNorm, d);
+      const c3 = transformPointByRotation(obj.xNorm, obj.yNorm + obj.hNorm, d);
+      const c4 = transformPointByRotation(obj.xNorm + obj.wNorm, obj.yNorm + obj.hNorm, d);
+      const minX = Math.min(c1.x, c2.x, c3.x, c4.x);
+      const maxX = Math.max(c1.x, c2.x, c3.x, c4.x);
+      const minY = Math.min(c1.y, c2.y, c3.y, c4.y);
+      const maxY = Math.max(c1.y, c2.y, c3.y, c4.y);
+      obj.xNorm = minX;
+      obj.yNorm = minY;
+      obj.wNorm = maxX - minX;
+      obj.hNorm = maxY - minY;
+      if (obj.type === 'shape' && swappedAxes) {
+        obj.strokeNorm = obj.strokeNorm * oldAspectWOverH;
+      }
+    }
+  });
+}
+
 async function rotatePages(deltaAngle, allPages = false) {
   if (!state.pdfBytes) {
     showToast('Open a PDF first to rotate.');
     return;
   }
   try {
-    setLoading(true, 'Rotating PDF...');
-    await commitAnnotationsIfAny();
+    setLoading(true, 'Rotating PDF (keeping edits live & erasable)...');
+    syncDomTextObjectsToState();
+    pushUndoSnapshot(true);
 
+    const aspects = {};
+    for (let p = 1; p <= state.totalPages; p++) {
+      if (allPages || p === state.currentPage) {
+        const jsPage = await state.pdfJsDoc.getPage(p);
+        const vp = jsPage.getViewport({ scale: 1.0 });
+        aspects[p] = vp.width / vp.height;
+      }
+    }
+
+    // Rotate ONLY the base PDF pages — NEVER bake/flatten state.pageEdits!
     const pdfDoc = await PDFDocument.load(state.pdfBytes);
     const pages = pdfDoc.getPages();
 
     if (allPages) {
-      pages.forEach((p) => {
+      pages.forEach((p, idx) => {
         p.setRotation(degrees((p.getRotation().angle + deltaAngle + 360) % 360));
+        rotateSinglePageEditsInPlace(idx + 1, deltaAngle, aspects[idx + 1] || 0.707);
       });
     } else {
       const p = pages[state.currentPage - 1];
       p.setRotation(degrees((p.getRotation().angle + deltaAngle + 360) % 360));
+      rotateSinglePageEditsInPlace(
+        state.currentPage,
+        deltaAngle,
+        aspects[state.currentPage] || 0.707
+      );
     }
 
     const saved = await pdfDoc.save();
     await loadPdfFromBytes(saved, state.fileName, false);
-    showToast(allPages ? 'All pages rotated!' : `Page ${state.currentPage} rotated!`);
+    showToast(
+      allPages
+        ? 'All pages rotated! Edits remain live, undoable & erasable.'
+        : `Page ${state.currentPage} rotated! Edits remain live, undoable & erasable.`
+    );
   } catch (err) {
     showToast('Rotate error: ' + err.message);
   } finally {
@@ -1825,16 +2038,29 @@ document.getElementById('btnRotateAllRight').addEventListener('click', () => rot
 async function removeSinglePage(pageNumber1Based) {
   if (!state.pdfBytes) return;
   if (state.totalPages <= 1) {
-    // Deleting the last remaining page offers a fresh workspace
     closeCurrentFileForFreshPage();
     return;
   }
   try {
     setLoading(true, `Removing page ${pageNumber1Based}...`);
-    await commitAnnotationsIfAny();
+    pushUndoSnapshot(true);
+
+    const oldEdits = clonePageEdits(state.pageEdits);
     const pdfDoc = await PDFDocument.load(state.pdfBytes);
     pdfDoc.removePage(pageNumber1Based - 1);
     const saved = await pdfDoc.save();
+
+    // Shift remaining pageEdits without baking them permanently
+    const shiftedEdits = {};
+    for (let p = 1; p <= state.totalPages; p++) {
+      if (p < pageNumber1Based && oldEdits[p]) {
+        shiftedEdits[p] = oldEdits[p];
+      } else if (p > pageNumber1Based && oldEdits[p]) {
+        shiftedEdits[p - 1] = oldEdits[p];
+      }
+    }
+    state.pageEdits = shiftedEdits;
+
     if (state.currentPage > pdfDoc.getPageCount()) {
       state.currentPage = pdfDoc.getPageCount();
     }
@@ -1857,12 +2083,12 @@ document.getElementById('btnOpenOrganize').addEventListener('click', async () =>
   state.organizePages = [];
 
   if (state.pdfBytes) {
-    await commitAnnotationsIfAny();
-    await loadPdfFromBytes(state.pdfBytes, state.fileName, false);
+    syncDomTextObjectsToState();
     state.organizeSources.push({
       name: state.fileName,
       pdfBytes: new Uint8Array(state.pdfBytes),
-      pdfJsDoc: state.pdfJsDoc
+      pdfJsDoc: state.pdfJsDoc,
+      isCurrentWorkspace: true
     });
     for (let i = 0; i < state.totalPages; i++) {
       state.organizePages.push({ sourceIdx: 0, pageIndex: i, extraRotation: 0 });
@@ -2050,6 +2276,9 @@ document.getElementById('btnApplyOrganize').addEventListener('click', async () =
 
   try {
     setLoading(true, `Building organized PDF (${state.organizePages.length} pages)...`);
+    if (state.pdfBytes) pushUndoSnapshot(true);
+
+    const oldWorkspaceEdits = clonePageEdits(state.pageEdits);
     const outDoc = await PDFDocument.create();
     const loadedSrcDocs = [];
 
@@ -2057,19 +2286,38 @@ document.getElementById('btnApplyOrganize').addEventListener('click', async () =
       loadedSrcDocs.push(await PDFDocument.load(state.organizeSources[s].pdfBytes));
     }
 
+    const newPageEdits = {};
     for (let i = 0; i < state.organizePages.length; i++) {
       const item = state.organizePages[i];
+      const srcInfo = state.organizeSources[item.sourceIdx];
       const [copied] = await outDoc.copyPages(loadedSrcDocs[item.sourceIdx], [item.pageIndex]);
+
+      let oldAspect = 0.707;
+      if (srcInfo?.isCurrentWorkspace && oldWorkspaceEdits[item.pageIndex + 1]) {
+        try {
+          const jsPg = await srcInfo.pdfJsDoc.getPage(item.pageIndex + 1);
+          const vp = jsPg.getViewport({ scale: 1.0 });
+          oldAspect = vp.width / vp.height;
+        } catch (_) {}
+        newPageEdits[i + 1] = JSON.parse(JSON.stringify(oldWorkspaceEdits[item.pageIndex + 1]));
+      }
+
       if (item.extraRotation !== 0) {
         copied.setRotation(degrees((copied.getRotation().angle + item.extraRotation) % 360));
       }
       outDoc.addPage(copied);
+
+      if (item.extraRotation !== 0 && newPageEdits[i + 1]) {
+        state.pageEdits[i + 1] = newPageEdits[i + 1];
+        rotateSinglePageEditsInPlace(i + 1, item.extraRotation, oldAspect);
+        newPageEdits[i + 1] = state.pageEdits[i + 1];
+      }
     }
 
     const saved = await outDoc.save();
     const outName = state.organizeSources[0]?.name || 'organized.pdf';
+    const hadOriginal = state.originalPdfBytes ? new Uint8Array(state.originalPdfBytes) : new Uint8Array(saved);
 
-    // Cleanup temporary extra PDF.js instances
     for (let s = 1; s < state.organizeSources.length; s++) {
       try { await state.organizeSources[s].pdfJsDoc.destroy(); } catch (_) {}
     }
@@ -2077,8 +2325,10 @@ document.getElementById('btnApplyOrganize').addEventListener('click', async () =
     state.organizePages = [];
 
     closeModal('organizeModal');
+    state.pageEdits = newPageEdits;
+    state.originalPdfBytes = hadOriginal;
     state.currentPage = 1;
-    await loadPdfFromBytes(saved, outName, true);
+    await loadPdfFromBytes(saved, outName, false);
     showToast(`Organized PDF ready (${state.totalPages} pages)!`);
   } catch (err) {
     console.error(err);
@@ -3086,6 +3336,7 @@ function updateSelectedObjectStyle() {
   if (obj.type === 'text') {
     obj.color = state.activeColor;
     obj.fontFamily = els.textFontSelect.value;
+    obj.weightMode = els.textWeightSelect ? els.textWeightSelect.value : state.textWeightMode;
     obj.fontSizeNorm = (Number(els.textSizeInput.value) || 20) / layerH;
     obj.bold = state.textBold;
     obj.italic = state.textItalic;
@@ -3139,6 +3390,12 @@ els.shapeStrokeInput.addEventListener('change', updateSelectedObjectStyle);
 els.shapeFillToggle.addEventListener('change', updateSelectedObjectStyle);
 
 els.textFontSelect.addEventListener('change', updateSelectedObjectStyle);
+if (els.textWeightSelect) {
+  els.textWeightSelect.addEventListener('change', (e) => {
+    state.textWeightMode = e.target.value;
+    updateSelectedObjectStyle();
+  });
+}
 els.textSizeInput.addEventListener('change', updateSelectedObjectStyle);
 
 els.btnTextBold.addEventListener('click', () => {
@@ -3282,9 +3539,28 @@ document.getElementById('btnZoomFit').addEventListener('click', () => {
   renderCurrentPage();
 });
 
-document.getElementById('btnUndoPage').addEventListener('click', () => {
+document.getElementById('btnUndoPage').addEventListener('click', async () => {
+  if (!state.pdfJsDoc) return;
+
+  if (state.undoStack.length > 0) {
+    const snap = state.undoStack.pop();
+    state.pageEdits = snap.pageEdits || {};
+    state.currentPage = snap.currentPage || 1;
+
+    if (snap.pdfBytes) {
+      await loadPdfFromBytes(new Uint8Array(snap.pdfBytes), state.fileName, false);
+    } else {
+      await renderCurrentPage();
+    }
+    showToast('Undid last action.');
+    return;
+  }
+
   const edits = state.pageEdits[state.currentPage];
-  if (!edits) return;
+  if (!edits) {
+    showToast('Nothing left to undo.');
+    return;
+  }
   if (state.mode === 'pencil' && edits.strokes.length > 0) {
     edits.strokes.pop();
     redrawStrokes();
@@ -3297,12 +3573,25 @@ document.getElementById('btnUndoPage').addEventListener('click', () => {
   }
 });
 
+document.getElementById('btnResetDoc').addEventListener('click', async () => {
+  if (!state.originalPdfBytes) {
+    showToast('No document loaded to reset.');
+    return;
+  }
+  pushUndoSnapshot(true);
+  state.pageEdits = {};
+  state.currentPage = 1;
+  await loadPdfFromBytes(new Uint8Array(state.originalPdfBytes), state.fileName, false);
+  showToast('Document & rotations reset back to original!');
+});
+
 document.getElementById('btnClearPage').addEventListener('click', () => {
   if (!state.pdfJsDoc) return;
+  pushUndoSnapshot(false);
   state.pageEdits[state.currentPage] = { strokes: [], objects: [] };
   redrawStrokes();
   renderPlacedObjects();
-  showToast(`Erased all edits on Page ${state.currentPage}.`);
+  showToast(`Cleared all edits on Page ${state.currentPage}.`);
 });
 
 document.getElementById('btnDownloadPdf').addEventListener('click', async () => {

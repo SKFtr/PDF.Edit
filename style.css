@@ -635,7 +635,9 @@ body {
   line-height: 1.25;
   user-select: text;
   text-rendering: geometricPrecision;
-  font-synthesis: weight style;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: style;
 }
 
 /* Resizable Symbol Object */
