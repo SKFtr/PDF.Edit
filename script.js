@@ -491,10 +491,9 @@ function parseHexColor(hex) {
  * Web fonts like Noto Sans Bengali & Inter at 400 look thinner than PDF viewer stem-darkened
  * vector fonts; weight 500 matches native PDF text stroke density without changing bold (700).
  */
-function getOpticalNormalWeight(fontFamily) {
-  if (/Noto Sans Bengali|Hind Siliguri|Inter/i.test(fontFamily || '')) {
-    return '500';
-  }
+function getOpticalNormalWeight() {
+  // Always use true 400 Regular weight when Bold is not selected so stroke thickness
+  // matches native PDF Regular fonts (Calibri, Arial, Helvetica, Nirmala UI) 1:1.
   return '400';
 }
 
@@ -576,21 +575,17 @@ function applyPdfInkCrispnessShader(ctx, width, height, targetHexColor) {
     const a = d[i + 3];
     if (a === 0) continue;
 
-    // Lock RGB channels to 100% pure un-faded target ink color
+    // Lock RGB channels to 100% pure un-faded target ink color (#000000 or selected color)
+    // while preserving natural anti-aliased glyph edge alpha so strokes never look bold or bloated!
     d[i] = tr;
     d[i + 1] = tg;
     d[i + 2] = tb;
 
-    // Apply sRGB gamma + PDF stem-darkening curve so glyph cores are solid 255
-    // and anti-aliased edges match Adobe Acrobat / Chrome PDFium vector font rendering
-    if (a >= 175) {
+    // Only snap near-opaque interior core pixels (>= 242) to 255; leave natural smooth edges untouched
+    if (a >= 242) {
       d[i + 3] = 255;
-    } else if (a < 10) {
-      d[i + 3] = 0;
     } else {
-      const norm = a / 255;
-      const boosted = Math.round(Math.pow(norm, 0.50) * 255 * 1.12);
-      d[i + 3] = boosted > 255 ? 255 : boosted;
+      d[i + 3] = a;
     }
   }
 
