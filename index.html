@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BanglaPDF Studio — Complete Web PDF Editor</title>
+
+  <!-- Google Fonts: Inter + Bengali Unicode Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600;700&family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="style.css" />
+
+  <!-- PDF.js (PDF Viewing & Text Extraction) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- pdf-lib (PDF Manipulation, Merge, Organize, Crop, Rotate, Export) -->
+  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <!-- docx (PDF to Word .docx Generation) -->
+  <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.min.js"></script>
+</head>
+<body>
+  <!-- Top Header & Primary Toolbar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">PDF</div>
+      <div class="brand-text">
+        <h1>PDF Studio Pro</h1>
+        <span>EN &amp; বাংলা Editor</span>
+      </div>
+    </div>
+
+    <!-- File & Conversion Tools -->
+    <div class="toolbar-group">
+      <label class="tool-btn primary-outline" for="openPdfInput" title="Open a PDF file to view and edit">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        <span>Open PDF</span>
+      </label>
+      <input type="file" id="openPdfInput" accept="application/pdf" hidden />
+
+      <button class="tool-btn" id="btnOpenMerge" title="Merge multiple PDF files">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+        <span>Merge</span>
+      </button>
+
+      <button class="tool-btn" id="btnOpenOrganize" title="Organize &amp; Remove PDF Pages">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+        <span>Organize</span>
+      </button>
+
+      <button class="tool-btn" id="btnOpenImgToPdf" title="Convert JPEG, JPG, PNG images to PDF">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        <span>IMG to PDF</span>
+      </button>
+
+      <button class="tool-btn" id="btnPdfToWord" title="Export current PDF to Microsoft Word (.docx)">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M9 13l1.5 5 1.5-4 1.5 4 1.5-5"/></svg>
+        <span>PDF to Word</span>
+      </button>
+    </div>
+
+    <div class="divider"></div>
+
+    <!-- Interactive Editing Modes -->
+    <div class="toolbar-group" id="modeToolbar">
+      <button class="tool-btn mode-btn active" data-mode="select" title="View &amp; Move Objects">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>
+        <span>View / Move</span>
+      </button>
+
+      <button class="tool-btn mode-btn" data-mode="text" title="Add Bengali or English Text">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+        <span>Text (EN/বাং)</span>
+      </button>
+
+      <button class="tool-btn mode-btn" data-mode="pencil" title="Freehand Pencil &amp; Highlighter">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>
+        <span>Pencil</span>
+      </button>
+
+      <button class="tool-btn mode-btn" data-mode="symbol" title="Color Symbols &amp; Stamps">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <span>Symbols</span>
+      </button>
+
+      <button class="tool-btn" id="btnOpenSign" title="Insert Signature Image or Draw Signature">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 17c2-3 4-6 6-3s3 5 5 2 3-4 5-1 4 2 4 2"/><line x1="2" y1="21" x2="22" y2="21"/></svg>
+        <span>Sign</span>
+      </button>
+
+      <button class="tool-btn mode-btn" data-mode="crop" title="Crop Current PDF Page">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6.13 1L6 16a2 2 0 0 0 2 2h15"/><path d="M1 6.13L16 6a2 2 0 0 1 2 2v15"/></svg>
+        <span>Crop</span>
+      </button>
+
+      <button class="tool-btn" id="btnRotateLeft" title="Rotate Page 90° Counter-Clockwise">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+        <span>Rotate ⟲</span>
+      </button>
+
+      <button class="tool-btn" id="btnRotateRight" title="Rotate Page 90° Clockwise">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        <span>Rotate ⟳</span>
+      </button>
+    </div>
+
+    <!-- Save / Export PDF -->
+    <div class="toolbar-actions">
+      <button class="tool-btn accent-btn" id="btnDownloadPdf" title="Save &amp; Download Edited PDF">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Download PDF</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Secondary Subbar: Page Navigation & Zoom Controls -->
+  <div class="subbar">
+    <div class="subbar-left">
+      <button class="icon-btn" id="btnToggleSidebar" title="Toggle Page Thumbnails">☰ Pages</button>
+      <span id="fileNameLabel" class="file-badge">No file loaded</span>
+    </div>
+
+    <div class="subbar-center">
+      <button class="icon-btn" id="btnPrevPage" title="Previous Page">◀</button>
+      <span class="page-indicator">
+        Page <input type="number" id="pageNumberInput" value="1" min="1" /> of <span id="pageCountSpan">0</span>
+      </span>
+      <button class="icon-btn" id="btnNextPage" title="Next Page">▶</button>
+
+      <span class="v-sep"></span>
+
+      <button class="icon-btn" id="btnZoomOut" title="Zoom Out">−</button>
+      <span id="zoomPercentSpan" class="zoom-label">100%</span>
+      <button class="icon-btn" id="btnZoomIn" title="Zoom In">+</button>
+      <button class="icon-btn" id="btnZoomFit" title="Reset Zoom">Reset</button>
+    </div>
+
+    <div class="subbar-right">
+      <button class="icon-btn" id="btnUndoPage" title="Undo last drawing/object on this page">↶ Undo</button>
+      <button class="icon-btn danger-text" id="btnClearPage" title="Clear all annotations on current page">✕ Clear Edits</button>
+    </div>
+  </div>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Left Sidebar: Thumbnails & Quick Page Remove -->
+    <aside class="sidebar-left" id="thumbnailSidebar">
+      <div class="sidebar-header">
+        <h3>Pages</h3>
+        <button class="mini-btn" id="btnDeleteCurrentPage" title="Remove active page">Remove Page</button>
+      </div>
+      <div class="thumbnail-list" id="thumbnailList">
+        <div class="empty-hint">Open a PDF or convert images to view page thumbnails.</div>
+      </div>
+    </aside>
+
+    <!-- Center Stage: PDF Viewer + Drawing + Interactive Overlay -->
+    <section class="canvas-stage" id="canvasStage">
+      <!-- Empty Welcome Dropzone -->
+      <div class="welcome-card" id="welcomeScreen">
+        <div class="welcome-icon">📄</div>
+        <h2>Open a PDF or Create One from Images</h2>
+        <p>View, Merge, Remove Pages, Convert JPG/PNG to PDF, Export to Word, Sign with Picture, Write in <strong>বাংলা &amp; English</strong>, Draw with Color Pencil/Symbols, Crop &amp; Rotate — 100% in your browser.</p>
+        <div class="welcome-actions">
+          <label for="openPdfInput" class="cta-btn primary">Open PDF File</label>
+          <button class="cta-btn secondary" id="btnWelcomeSample">Create Blank A4 PDF</button>
+          <button class="cta-btn secondary" id="btnWelcomeImg">JPG / PNG to PDF</button>
+        </div>
+      </div>
+
+      <!-- Active PDF Page Wrapper -->
+      <div class="page-viewport-wrapper hidden" id="pageWrapper">
+        <!-- Base PDF Render Canvas -->
+        <canvas id="pdfCanvas"></canvas>
+        <!-- Freehand Pencil / Highlighter Canvas -->
+        <canvas id="drawCanvas"></canvas>
+        <!-- DOM Overlay Layer for Text (Bengali/English), Symbols, Signatures -->
+        <div id="objectLayer" class="object-layer"></div>
+        <!-- Crop Selection Overlay -->
+        <div id="cropLayer" class="crop-layer hidden">
+          <div id="cropBox" class="crop-box">
+            <div class="crop-actions-bar">
+              <button id="btnApplyCrop" class="mini-btn accent">✓ Apply Crop</button>
+              <button id="btnCancelCrop" class="mini-btn">Cancel</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Sidebar: Context-Sensitive Properties & Tools -->
+    <aside class="sidebar-right" id="inspectorPanel">
+      <div class="sidebar-header">
+        <h3 id="inspectorTitle">Tool Properties</h3>
+      </div>
+
+      <div class="inspector-body">
+        <!-- Global Color Swatches (Shared across Text, Pencil, Symbols) -->
+        <div class="prop-section">
+          <label class="prop-label">Color Palette</label>
+          <div class="color-row">
+            <input type="color" id="activeColorPicker" value="#e11d48" />
+            <div class="color-swatches" id="colorSwatches">
+              <button class="swatch" data-color="#111827" style="background:#111827"></button>
+              <button class="swatch" data-color="#1d4ed8" style="background:#1d4ed8"></button>
+              <button class="swatch active" data-color="#e11d48" style="background:#e11d48"></button>
+              <button class="swatch" data-color="#16a34a" style="background:#16a34a"></button>
+              <button class="swatch" data-color="#d97706" style="background:#d97706"></button>
+              <button class="swatch" data-color="#7c3aed" style="background:#7c3aed"></button>
+              <button class="swatch" data-color="#facc15" style="background:#facc15"></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Text Tool Settings (Bengali + English) -->
+        <div class="prop-section" id="textProps">
+          <label class="prop-label">Text Input (বাংলা ও English)</label>
+          <p class="prop-help">Select <strong>Text</strong> mode and click anywhere on the page, or click below to insert a text box.</p>
+
+          <label class="field-label">Font Family</label>
+          <select id="textFontSelect" class="form-select">
+            <option value="'Noto Sans Bengali', 'Inter', sans-serif">Noto Sans Bengali (বাংলা + EN)</option>
+            <option value="'Hind Siliguri', 'Inter', sans-serif">Hind Siliguri (বাংলা Modern)</option>
+            <option value="'Inter', Arial, sans-serif">Inter Sans (English)</option>
+            <option value="Georgia, 'Times New Roman', serif">Serif (Formal Document)</option>
+            <option value="'Courier New', monospace">Monospace</option>
+          </select>
+
+          <div class="row-2col">
+            <div>
+              <label class="field-label">Font Size (px)</label>
+              <input type="number" id="textSizeInput" class="form-input" value="20" min="8" max="96" />
+            </div>
+            <div>
+              <label class="field-label">Style</label>
+              <div class="toggle-row">
+                <button type="button" id="btnTextBold" class="toggle-btn" title="Bold"><strong>B</strong></button>
+                <button type="button" id="btnTextItalic" class="toggle-btn" title="Italic"><em>I</em></button>
+                <button type="button" id="btnTextBg" class="toggle-btn" title="White Background Fill">BG</button>
+              </div>
+            </div>
+          </div>
+
+          <button type="button" id="btnInsertTextNow" class="full-btn">+ Add Text Box to Page</button>
+
+          <!-- Quick Bengali Input Helper -->
+          <div class="bengali-helper">
+            <span class="field-label">Quick বাংলা Snippets &amp; Digits</span>
+            <div class="chip-grid" id="bengaliChips">
+              <button type="button" class="chip" data-insert="স্বাক্ষর: ">স্বাক্ষর:</button>
+              <button type="button" class="chip" data-insert="তারিখ: ">তারিখ:</button>
+              <button type="button" class="chip" data-insert="অনুমোদিত">অনুমোদিত</button>
+              <button type="button" class="chip" data-insert="জরুরি">জরুরি</button>
+              <button type="button" class="chip" data-insert="নাম: ">নাম:</button>
+              <button type="button" class="chip" data-insert="ঠিকানা: ">ঠিকানা:</button>
+              <button type="button" class="chip" data-insert="০১২৩৪৫৬৭৮৯">০-৯</button>
+              <button type="button" class="chip" data-insert="৳ ">৳ টাকা</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pencil & Highlighter Settings -->
+        <div class="prop-section" id="pencilProps">
+          <label class="prop-label">Pencil &amp; Highlighter</label>
+          <div class="row-2col">
+            <div>
+              <label class="field-label">Brush Thickness: <span id="brushSizeVal">3</span>px</label>
+              <input type="range" id="brushSizeRange" min="1" max="28" value="3" />
+            </div>
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="highlighterToggle" />
+            <span>Highlighter Mode (Translucent)</span>
+          </label>
+        </div>
+
+        <!-- Symbols Tool Settings -->
+        <div class="prop-section" id="symbolProps">
+          <label class="prop-label">Symbols &amp; Stamps</label>
+          <p class="prop-help">Pick a symbol below, then click on the page (or double-click a symbol to drop directly).</p>
+          <div class="symbol-grid" id="symbolGrid">
+            <button type="button" class="sym-btn active" data-sym="✓">✓</button>
+            <button type="button" class="sym-btn" data-sym="✗">✗</button>
+            <button type="button" class="sym-btn" data-sym="★">★</button>
+            <button type="button" class="sym-btn" data-sym="●">●</button>
+            <button type="button" class="sym-btn" data-sym="■">■</button>
+            <button type="button" class="sym-btn" data-sym="▲">▲</button>
+            <button type="button" class="sym-btn" data-sym="➜">➜</button>
+            <button type="button" class="sym-btn" data-sym="⚠">⚠</button>
+            <button type="button" class="sym-btn" data-sym="❤">❤</button>
+            <button type="button" class="sym-btn" data-sym="📌">📌</button>
+            <button type="button" class="sym-btn" data-sym="🔒">🔒</button>
+            <button type="button" class="sym-btn" data-sym="৳">৳</button>
+          </div>
+          <div class="row-2col" style="margin-top:8px;">
+            <div>
+              <label class="field-label">Custom Symbol</label>
+              <input type="text" id="customSymbolInput" class="form-input" value="✓" maxlength="4" />
+            </div>
+            <div>
+              <label class="field-label">Size (px)</label>
+              <input type="number" id="symbolSizeInput" class="form-input" value="32" min="12" max="120" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Crop Instructions -->
+        <div class="prop-section" id="cropProps">
+          <label class="prop-label">Crop &amp; Rotate</label>
+          <p class="prop-help">Click <strong>Crop</strong> in the top bar and drag across the PDF page to frame the area you want to keep.</p>
+          <button type="button" id="btnRotateAllRight" class="full-btn secondary">Rotate All Pages 90° ⟳</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- 1. MERGE PDF MODAL -->
+  <div class="modal-backdrop hidden" id="mergeModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Merge PDF Files</h3>
+        <button class="close-btn" data-close="mergeModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Select two or more PDF files, arrange their order, and merge them into a single PDF.</p>
+        <label class="upload-zone" for="mergeFilesInput">
+          <span>+ Click to Add PDF Files to Merge</span>
+          <input type="file" id="mergeFilesInput" accept="application/pdf" multiple hidden />
+        </label>
+        <label class="checkbox-row" style="margin:10px 0;">
+          <input type="checkbox" id="mergeIncludeCurrent" checked />
+          <span>Include currently open PDF first (if one is loaded)</span>
+        </label>
+        <ul class="file-order-list" id="mergeFileList"></ul>
+      </div>
+      <div class="modal-footer">
+        <button class="cta-btn secondary" data-close="mergeModal">Cancel</button>
+        <button class="cta-btn secondary" id="btnMergeDownload">Merge &amp; Download</button>
+        <button class="cta-btn primary" id="btnMergeOpen">Merge &amp; Open in Editor</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. ORGANIZE / REMOVE PAGES MODAL -->
+  <div class="modal-backdrop hidden" id="organizeModal">
+    <div class="modal-card modal-large">
+      <div class="modal-header">
+        <h3>Organize &amp; Remove PDF Pages</h3>
+        <button class="close-btn" data-close="organizeModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Reorder pages using arrows, rotate individual pages, or click the trash button to remove unwanted pages.</p>
+        <div class="organize-grid" id="organizeGrid"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="cta-btn secondary" data-close="organizeModal">Cancel</button>
+        <button class="cta-btn primary" id="btnApplyOrganize">Apply Page Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. JPEG, JPG, PNG TO PDF MODAL -->
+  <div class="modal-backdrop hidden" id="imgToPdfModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>JPEG, JPG, PNG to PDF Converter</h3>
+        <button class="close-btn" data-close="imgToPdfModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Upload JPEG, JPG, or PNG images. Each image becomes a crisp PDF page.</p>
+        <label class="upload-zone" for="imgFilesInput">
+          <span>+ Select JPEG / JPG / PNG Images</span>
+          <input type="file" id="imgFilesInput" accept="image/jpeg,image/jpg,image/png" multiple hidden />
+        </label>
+        <div class="row-2col" style="margin:12px 0;">
+          <div>
+            <label class="field-label">Page Size</label>
+            <select id="imgPageSize" class="form-select">
+              <option value="a4-p">A4 Portrait</option>
+              <option value="a4-l">A4 Landscape</option>
+              <option value="fit">Fit to Exact Image Size</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Page Margin</label>
+            <select id="imgPageMargin" class="form-select">
+              <option value="24">Standard (24 pt)</option>
+              <option value="0">No Margin (Full Bleed)</option>
+              <option value="48">Wide (48 pt)</option>
+            </select>
+          </div>
+        </div>
+        <ul class="file-order-list" id="imgFileList"></ul>
+      </div>
+      <div class="modal-footer">
+        <button class="cta-btn secondary" data-close="imgToPdfModal">Cancel</button>
+        <button class="cta-btn secondary" id="btnImgDownload">Convert &amp; Download</button>
+        <button class="cta-btn primary" id="btnImgOpen">Convert &amp; Open in Editor</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. SIGNATURE (INPUT PICTURE OR DRAW) MODAL -->
+  <div class="modal-backdrop hidden" id="signModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Add Signature (Picture or Draw)</h3>
+        <button class="close-btn" data-close="signModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="tab-bar">
+          <button class="tab-btn active" data-sigtab="upload">Upload Picture Signature</button>
+          <button class="tab-btn" data-sigtab="draw">Draw Signature</button>
+        </div>
+
+        <!-- Tab 1: Upload Picture -->
+        <div id="sigTabUpload" class="sig-tab-pane">
+          <label class="upload-zone" for="sigImageInput">
+            <span>Upload Signature Picture (PNG, JPG, JPEG)</span>
+            <input type="file" id="sigImageInput" accept="image/png,image/jpeg,image/jpg" hidden />
+          </label>
+          <label class="checkbox-row" style="margin:10px 0;">
+            <input type="checkbox" id="sigRemoveBg" checked />
+            <span>Auto-remove white paper background (Make transparent)</span>
+          </label>
+          <div class="sig-preview-box">
+            <canvas id="sigUploadPreviewCanvas" width="380" height="140"></canvas>
+          </div>
+        </div>
+
+        <!-- Tab 2: Draw Signature -->
+        <div id="sigTabDraw" class="sig-tab-pane hidden">
+          <div class="sig-draw-controls">
+            <label>Ink Color: <input type="color" id="sigInkColor" value="#0f172a" /></label>
+            <button type="button" class="mini-btn" id="btnClearSigPad">Clear Pad</button>
+          </div>
+          <div class="sig-preview-box">
+            <canvas id="sigPadCanvas" width="420" height="160"></canvas>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="cta-btn secondary" data-close="signModal">Cancel</button>
+        <button class="cta-btn primary" id="btnInsertSignature">Place Signature on Page</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Status Toast Notification -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <!-- Loading Overlay -->
+  <div id="loadingOverlay" class="loading-overlay hidden">
+    <div class="spinner"></div>
+    <p id="loadingMessage">Processing PDF...</p>
+  </div>
+
+  <!-- Main Application Script -->
+  <script src="script.js"></script>
+</body>
+</html>
