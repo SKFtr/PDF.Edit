@@ -402,6 +402,65 @@ let draggedThumbPage = null;
 const baseThumbCache = {};
 let thumbUpdateTimer = null;
 
+/**
+ * Word-wraps paragraph lines to fit inside `maxInnerWidth` (matching CSS `white-space: pre-wrap; overflow-wrap: break-word`)
+ * whenever a user has mouse-resized a text box's container width (`obj.boxWNorm`).
+ */
+function wrapTextLinesForBox(rawText, maxInnerWidth, measureWidthFn) {
+  const paragraphs = (rawText || '').replace(/\r\n/g, '\n').split('\n');
+  if (!maxInnerWidth || maxInnerWidth <= 0 || typeof measureWidthFn !== 'function') {
+    return paragraphs;
+  }
+
+  const wrapped = [];
+  for (const para of paragraphs) {
+    if (!para) {
+      wrapped.append ? wrapped.append('') : wrapped.push('');
+      continue;
+    }
+    const words = para.split(' ');
+    let currentLine = '';
+
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i];
+      const candidate = i === 0 || currentLine === '' ? word : currentLine + ' ' + word;
+
+      if (currentLine === '' && measureWidthFn(word) > maxInnerWidth) {
+        let chunk = '';
+        for (const ch of word) {
+          if (chunk && measureWidthFn(chunk + ch) > maxInnerWidth) {
+            wrapped.push(chunk);
+            chunk = ch;
+          } else {
+            chunk += ch;
+          }
+        }
+        currentLine = chunk;
+      } else if (measureWidthFn(candidate) <= maxInnerWidth) {
+        currentLine = candidate;
+      } else {
+        if (currentLine) wrapped.push(currentLine);
+        if (measureWidthFn(word) > maxInnerWidth) {
+          let chunk = '';
+          for (const ch of word) {
+            if (chunk && measureWidthFn(chunk + ch) > maxInnerWidth) {
+              wrapped.push(chunk);
+              chunk = ch;
+            } else {
+              chunk += ch;
+            }
+          }
+          currentLine = chunk;
+        } else {
+          currentLine = word;
+        }
+      }
+    }
+    wrapped.push(currentLine);
+  }
+  return wrapped;
+}
+
 function scheduleActiveThumbnailRefresh() {
   if (!state.pdfJsDoc) return;
   const pNum = state.currentPage;
@@ -469,16 +528,18 @@ async function refreshSingleThumbnail(pNum) {
           if (obj.type === 'text') {
             if (!obj.text || !obj.text.trim()) continue;
             const fontPx = Math.max(3, obj.fontSizeNorm * th);
-            const lines = obj.text.replace(/\r\n/g, '\n').split('\n');
+            ctx.save();
+            ctx.font = `${obj.italic ? 'italic' : 'normal'} ${obj.bold ? '700' : '400'} ${fontPx}px ${obj.fontFamily || 'sans-serif'}`;
+            const maxWrapW = obj.boxWNorm ? Math.max(8, obj.boxWNorm * tw - 2) : null;
+            const lines = wrapTextLinesForBox(obj.text, maxWrapW, (s) => ctx.measureText(s).width);
             const lh = fontPx * 1.25;
-            const estW = (obj.lastWNorm || 0.18) * tw;
+            const estW = (obj.boxWNorm || obj.lastWNorm || 0.18) * tw;
             const estH = lines.length * lh;
             const ox = obj.xNorm * tw;
             const oy = obj.yNorm * th;
             const cx = ox + estW / 2;
             const cy = oy + estH / 2;
 
-            ctx.save();
             ctx.translate(cx, cy);
             if (rotRad) ctx.rotate(rotRad);
             ctx.translate(-estW / 2, -estH / 2);
@@ -487,7 +548,6 @@ async function refreshSingleThumbnail(pNum) {
               ctx.fillStyle = '#ffffff';
               ctx.fillRect(0, 0, estW, estH);
             }
-            ctx.font = `${obj.italic ? 'italic' : 'normal'} ${obj.bold ? '700' : '400'} ${fontPx}px ${obj.fontFamily || 'sans-serif'}`;
             ctx.fillStyle = obj.color || '#000000';
             ctx.textBaseline = 'top';
             lines.forEach((ln, idx) => {
@@ -1072,13 +1132,14 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
   if (!obj.text || !obj.text.trim()) return;
 
   const fontSizePt = Math.max(4, obj.fontSizeNorm * baseH);
-  const lines = obj.text.replace(/\r\n/g, '\n').split('\n');
   const lineHeightPt = fontSizePt * 1.25;
 
   const padXPt = (obj.padXNorm !== undefined ? obj.padXNorm : 4 / 680) * baseW;
   const padYPt = (obj.padYNorm !== undefined ? obj.padYNorm : 2 / 960) * baseH;
   const boxXPt = obj.xNorm * baseW;
   const boxYPt = obj.yNorm * baseH;
+  const explicitBoxWPt = obj.boxWNorm ? Math.max(16, obj.boxWNorm * baseW) : null;
+  const maxInnerWrapWPt = explicitBoxWPt ? Math.max(10, explicitBoxWPt - padXPt * 2) : null;
   const thetaDeg = obj.rotation || 0;
 
   const weightMode = obj.weightMode || 'vector-regular';
@@ -1116,13 +1177,29 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
     const pdfFont = await pdfDoc.embedFont(stdFontName);
     const { pdfRgb } = parseHexColor(obj.color || '#000000');
 
+    // Measure wrapping using browser Canvas font metrics when explicitBoxWPt is set so line breaks match DOM 1:1
+    let lines;
+    if (maxInnerWrapWPt) {
+      const wrapMeasureCanvas = document.createElement('canvas');
+      const wmCtx = wrapMeasureCanvas.getContext('2d');
+      wmCtx.font = `${obj.italic ? 'italic' : 'normal'} ${obj.bold ? '700' : getOpticalNormalWeight(obj)} ${fontSizePt}px ${obj.fontFamily}`;
+      lines = wrapTextLinesForBox(obj.text, maxInnerWrapWPt, (s) => wmCtx.measureText(s).width);
+    } else {
+      lines = obj.text.replace(/\r\n/g, '\n').split('\n');
+    }
+
     let maxLineWPt = 10;
     lines.forEach((ln) => {
       const w = pdfFont.widthOfTextAtSize(ln, fontSizePt);
       if (w > maxLineWPt) maxLineWPt = w;
     });
 
-    const contentWPt = obj.lastWNorm ? Math.max(maxLineWPt + padXPt * 2, obj.lastWNorm * baseW) : maxLineWPt + padXPt * 2;
+    const contentWPt = explicitBoxWPt
+      ? explicitBoxWPt
+      : obj.lastWNorm
+      ? Math.max(maxLineWPt + padXPt * 2, obj.lastWNorm * baseW)
+      : maxLineWPt + padXPt * 2;
+    const bgWPt = explicitBoxWPt ? Math.max(explicitBoxWPt, maxLineWPt + padXPt * 2) : maxLineWPt + padXPt * 2;
     const contentHPt = lines.length * lineHeightPt + padYPt * 2;
     const cxPt = boxXPt + contentWPt / 2;
     const cyPt = boxYPt + contentHPt / 2;
@@ -1131,7 +1208,7 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
       const bgParams = rotatedVisualRectToPdfImageParams(
         boxXPt,
         boxYPt,
-        maxLineWPt + padXPt * 2,
+        bgWPt,
         contentHPt,
         thetaDeg,
         baseW,
@@ -1187,14 +1264,22 @@ async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box
   const mCtx = measureCanvas.getContext('2d');
   mCtx.font = `${style} ${weight} ${fontSizePt}px ${obj.fontFamily}`;
 
+  const lines = wrapTextLinesForBox(obj.text, maxInnerWrapWPt, (s) => mCtx.measureText(s).width);
+
   let maxLineWPt = 12;
   lines.forEach((ln) => {
     const w = mCtx.measureText(ln).width;
     if (w > maxLineWPt) maxLineWPt = w;
   });
 
-  const textIntrinsicWPt = maxLineWPt + padXPt * 2;
-  const contentWPt = obj.lastWNorm ? Math.max(textIntrinsicWPt, obj.lastWNorm * baseW) : textIntrinsicWPt;
+  const textIntrinsicWPt = explicitBoxWPt
+    ? Math.max(explicitBoxWPt, maxLineWPt + padXPt * 2)
+    : maxLineWPt + padXPt * 2;
+  const contentWPt = explicitBoxWPt
+    ? explicitBoxWPt
+    : obj.lastWNorm
+    ? Math.max(textIntrinsicWPt, obj.lastWNorm * baseW)
+    : textIntrinsicWPt;
   const contentHPt = lines.length * lineHeightPt + padYPt * 2;
   const cxPt = boxXPt + contentWPt / 2;
   const cyPt = boxYPt + contentHPt / 2;
@@ -1911,12 +1996,48 @@ function syncRotationControlsWithSelected(id) {
   els.objRotationSlider.value = sliderVal;
 }
 
+function syncTextInspectorWithSelected(id) {
+  if (!id) return;
+  const edits = state.pageEdits[state.currentPage];
+  const obj = edits ? edits.objects.find((o) => o.id === id) : null;
+  if (!obj) return;
+
+  if (obj.color) {
+    state.activeColor = obj.color;
+    if (els.activeColorPicker) els.activeColorPicker.value = obj.color;
+    document.querySelectorAll('.swatch').forEach((s) => {
+      s.classList.toggle('active', (s.dataset.color || '').toLowerCase() === obj.color.toLowerCase());
+    });
+  }
+
+  if (obj.type === 'text') {
+    const layerH = els.objectLayer.clientHeight || parseFloat(els.pageWrapper.style.height) || 800;
+    const pxSize = Math.max(6, Math.round(obj.fontSizeNorm * layerH));
+    if (els.textSizeInput) els.textSizeInput.value = pxSize;
+    if (els.textFontSelect && obj.fontFamily) {
+      const hasOpt = Array.from(els.textFontSelect.options).some((op) => op.value === obj.fontFamily);
+      if (hasOpt) els.textFontSelect.value = obj.fontFamily;
+    }
+    if (els.textWeightSelect && obj.weightMode) {
+      els.textWeightSelect.value = obj.weightMode;
+      state.textWeightMode = obj.weightMode;
+    }
+    state.textBold = !!obj.bold;
+    state.textItalic = !!obj.italic;
+    state.textBg = !!obj.bgFill;
+    els.btnTextBold?.classList.toggle('active', state.textBold);
+    els.btnTextItalic?.classList.toggle('active', state.textItalic);
+    els.btnTextBg?.classList.toggle('active', state.textBg);
+  }
+}
+
 function selectObject(id) {
   state.selectedObjectId = id;
   document.querySelectorAll('.placed-obj').forEach((el) => {
     el.classList.toggle('selected', el.dataset.id === id);
   });
   syncRotationControlsWithSelected(id);
+  syncTextInspectorWithSelected(id);
 }
 
 function createShapeSvgElement(obj, pxW, pxH) {
@@ -2056,6 +2177,17 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
       content.style.fontStyle = obj.italic ? 'italic' : 'normal';
       content.style.backgroundColor = obj.bgFill ? '#ffffff' : 'transparent';
 
+      if (obj.boxWNorm && obj.boxWNorm > 0) {
+        wrap.style.width = obj.boxWNorm * layerW + 'px';
+        content.style.width = '100%';
+        content.style.whiteSpace = 'pre-wrap';
+        content.style.overflowWrap = 'break-word';
+      } else {
+        wrap.style.width = 'auto';
+        content.style.width = 'auto';
+        content.style.whiteSpace = 'pre';
+      }
+
       content.addEventListener('focus', () => {
         if (state.mode === 'eraser') return;
         selectObject(obj.id);
@@ -2065,19 +2197,33 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
         obj.text = content.innerText;
         obj.padXNorm = 4 / layerW;
         obj.padYNorm = 2 / layerH;
-        obj.lastWNorm = (content.offsetWidth || 80) / layerW;
-        obj.lastHNorm = (content.offsetHeight || 24) / layerH;
+        obj.lastWNorm = (wrap.offsetWidth || content.offsetWidth || 80) / layerW;
+        obj.lastHNorm = (wrap.offsetHeight || content.offsetHeight || 24) / layerH;
         scheduleActiveThumbnailRefresh();
       });
 
       wrap.appendChild(content);
+
+      // Right-Edge Width Handle (Drag left/right to resize box wrap width; double-click to auto-fit)
+      const widthHandle = document.createElement('div');
+      widthHandle.className = 'obj-width-handle';
+      widthHandle.title = 'Drag left/right to resize text box width & wrap lines (Double-click to auto-fit)';
+      wrap.appendChild(widthHandle);
+
+      // Bottom-Right Corner Handle (Drag diagonally to scale text size larger or smaller with mouse)
+      const resizeHandle = document.createElement('div');
+      resizeHandle.className = 'obj-resize-handle';
+      resizeHandle.title = 'Drag corner to resize text larger or smaller';
+      wrap.appendChild(resizeHandle);
+
       makeDraggable(wrap, obj, dragBar);
+      makeTextBoxResizable(wrap, content, obj, resizeHandle, widthHandle);
 
       // Measure initial unrotated offsetWidth/offsetHeight once mounted
       requestAnimationFrame(() => {
         if (content.offsetWidth > 0) {
-          obj.lastWNorm = content.offsetWidth / layerW;
-          obj.lastHNorm = content.offsetHeight / layerH;
+          obj.lastWNorm = (wrap.offsetWidth || content.offsetWidth) / layerW;
+          obj.lastHNorm = (wrap.offsetHeight || content.offsetHeight) / layerH;
         }
       });
 
@@ -2228,6 +2374,7 @@ function makeDraggable(containerEl, obj, handleEl) {
     if (
       e.target.classList.contains('obj-delete-btn') ||
       e.target.classList.contains('obj-resize-handle') ||
+      e.target.classList.contains('obj-width-handle') ||
       e.target.classList.contains('obj-rotate-handle')
     ) {
       return;
@@ -2271,6 +2418,133 @@ function makeDraggable(containerEl, obj, handleEl) {
  * For signatures/pictures, `lockedAspectRatio` guarantees the image NEVER flattens or stretches
  * no matter how large or small the user drags it!
  */
+/**
+ * Dual-Mode Mouse Resizer for Text Boxes (Works seamlessly even while actively editing text!):
+ * 1) `cornerHandle` (`.obj-resize-handle`, bottom-right): Scales text font size (`fontSizeNorm`)
+ *    and box dimensions smoothly up/down with the mouse and live-syncs `#textSizeInput`.
+ * 2) `widthHandle` (`.obj-width-handle`, right-middle): Resizes container width (`obj.boxWNorm`)
+ *    left/right so long text wraps onto multiple lines or unwraps wider (double-click to auto-fit).
+ */
+function makeTextBoxResizable(containerEl, contentEl, obj, cornerHandle, widthHandle) {
+  let scalingCorner = false;
+  let resizingWidth = false;
+  let startX = 0;
+  let startY = 0;
+  let origW = 0;
+  let origH = 0;
+  let origFontSizeNorm = 0;
+  let origBoxWNorm = null;
+
+  cornerHandle.addEventListener('pointerdown', (e) => {
+    if (state.mode === 'eraser') return;
+    syncDomTextObjectsToState();
+    pushUndoSnapshot(false);
+    selectObject(obj.id);
+
+    scalingCorner = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    origW = Math.max(20, containerEl.offsetWidth || contentEl.offsetWidth || 80);
+    origH = Math.max(16, containerEl.offsetHeight || contentEl.offsetHeight || 24);
+    origFontSizeNorm = obj.fontSizeNorm || 0.025;
+    origBoxWNorm = obj.boxWNorm || null;
+
+    e.preventDefault();
+    e.stopPropagation();
+  });
+
+  widthHandle.addEventListener('pointerdown', (e) => {
+    if (state.mode === 'eraser') return;
+    syncDomTextObjectsToState();
+    pushUndoSnapshot(false);
+    selectObject(obj.id);
+
+    resizingWidth = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    origW = Math.max(24, containerEl.offsetWidth || contentEl.offsetWidth || 80);
+
+    e.preventDefault();
+    e.stopPropagation();
+  });
+
+  widthHandle.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    pushUndoSnapshot(false);
+    obj.boxWNorm = null;
+    containerEl.style.width = 'auto';
+    contentEl.style.width = 'auto';
+    contentEl.style.whiteSpace = 'pre';
+    const layerW = els.objectLayer.clientWidth || 600;
+    const layerH = els.objectLayer.clientHeight || 800;
+    obj.lastWNorm = (containerEl.offsetWidth || contentEl.offsetWidth || 80) / layerW;
+    obj.lastHNorm = (containerEl.offsetHeight || contentEl.offsetHeight || 24) / layerH;
+    scheduleActiveThumbnailRefresh();
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!scalingCorner && !resizingWidth) return;
+    const layerW = els.objectLayer.clientWidth || 600;
+    const layerH = els.objectLayer.clientHeight || 800;
+
+    // Project mouse delta onto the text box's local rotated axes
+    const rad = ((obj.rotation || 0) * Math.PI) / 180;
+    const rawDx = e.clientX - startX;
+    const rawDy = e.clientY - startY;
+    const localDx = rawDx * Math.cos(rad) + rawDy * Math.sin(rad);
+    const localDy = -rawDx * Math.sin(rad) + rawDy * Math.cos(rad);
+
+    if (scalingCorner) {
+      const targetW = Math.max(12, origW + localDx);
+      const targetH = Math.max(10, origH + localDy);
+      const scaleByW = targetW / Math.max(1, origW);
+      const scaleByH = targetH / Math.max(1, origH);
+      const scaleFactor = Math.max(0.25, Math.min(7.5, (scaleByW + scaleByH) / 2));
+
+      const minNorm = 6 / layerH;
+      const maxNorm = 180 / layerH;
+      const newFontNorm = Math.max(minNorm, Math.min(maxNorm, origFontSizeNorm * scaleFactor));
+      const appliedRatio = newFontNorm / Math.max(1e-6, origFontSizeNorm);
+
+      obj.fontSizeNorm = newFontNorm;
+      const newFontPx = newFontNorm * layerH;
+      contentEl.style.fontSize = newFontPx + 'px';
+
+      if (els.textSizeInput) {
+        els.textSizeInput.value = Math.round(newFontPx);
+      }
+
+      if (origBoxWNorm && origBoxWNorm > 0) {
+        const newBoxWNorm = Math.max(28 / layerW, origBoxWNorm * appliedRatio);
+        obj.boxWNorm = newBoxWNorm;
+        containerEl.style.width = newBoxWNorm * layerW + 'px';
+      }
+
+      obj.lastWNorm = (containerEl.offsetWidth || contentEl.offsetWidth || 80) / layerW;
+      obj.lastHNorm = (containerEl.offsetHeight || contentEl.offsetHeight || 24) / layerH;
+    } else if (resizingWidth) {
+      const newPxW = Math.max(28, Math.min(layerW * 0.98, origW + localDx));
+      obj.boxWNorm = newPxW / layerW;
+      containerEl.style.width = newPxW + 'px';
+      contentEl.style.width = '100%';
+      contentEl.style.whiteSpace = 'pre-wrap';
+      contentEl.style.overflowWrap = 'break-word';
+
+      obj.lastWNorm = newPxW / layerW;
+      obj.lastHNorm = (containerEl.offsetHeight || contentEl.offsetHeight || 24) / layerH;
+    }
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (scalingCorner || resizingWidth) {
+      scalingCorner = false;
+      resizingWidth = false;
+      scheduleActiveThumbnailRefresh();
+    }
+  });
+}
+
 function makeResizable(containerEl, obj, handleEl, lockedAspectRatio = null, onLiveResize = null) {
   let resizing = false;
   let startX = 0;
@@ -2404,6 +2678,9 @@ document.getElementById('btnApplyCrop').addEventListener('click', async () => {
         ob.yNorm = (ob.yNorm - cr.y) / cr.h;
         if (ob.type === 'text') {
           ob.fontSizeNorm = ob.fontSizeNorm / cr.h;
+          if (ob.boxWNorm) ob.boxWNorm = ob.boxWNorm / cr.w;
+          if (ob.lastWNorm) ob.lastWNorm = ob.lastWNorm / cr.w;
+          if (ob.lastHNorm) ob.lastHNorm = ob.lastHNorm / cr.h;
           if (ob.padXNorm) ob.padXNorm = ob.padXNorm / cr.w;
           if (ob.padYNorm) ob.padYNorm = ob.padYNorm / cr.h;
         } else {
@@ -2518,6 +2795,7 @@ function rotateSinglePageEditsInPlace(pageNum, deltaAngle, oldAspectWOverH) {
 
       if (swappedAxes) {
         obj.fontSizeNorm = obj.fontSizeNorm * invAspect;
+        if (obj.boxWNorm) obj.boxWNorm = obj.boxWNorm * oldAspectWOverH;
         if (obj.padXNorm !== undefined) obj.padXNorm = obj.padXNorm * oldAspectWOverH;
         if (obj.padYNorm !== undefined) obj.padYNorm = obj.padYNorm * invAspect;
         obj.lastWNorm = newW;
@@ -3311,8 +3589,10 @@ document.getElementById('btnPdfToWord').addEventListener('click', async () => {
     setLoading(true, 'Analyzing PDF layout & tables for Word (.docx)...');
     syncDomTextObjectsToState();
 
-    const latestBytes = await buildEditedPdfBytes();
-    const tempDoc = await pdfjsLib.getDocument({ data: new Uint8Array(latestBytes) }).promise;
+    await ensureCorePdfEnginesReady();
+    // Read native PDF text from unbaked base state.pdfBytes so vector-baked user text is NEVER extracted twice!
+    const tempDoc = await pdfjsLib.getDocument({ data: new Uint8Array(state.pdfBytes) }).promise;
+    let lazyBakedDocForSnapshots = null;
     const baseName = state.fileName.replace(/\.pdf$/i, '') || 'converted';
 
     if (!window.docx) {
@@ -3364,35 +3644,70 @@ document.getElementById('btnPdfToWord').addEventListener('click', async () => {
         });
       }
 
-      // Include live user-added Bengali/English text annotations directly as editable Word text
+      // Include live user-added Bengali/English text annotations ONCE directly from state.pageEdits
       const userTextObjs = (state.pageEdits[p]?.objects || []).filter(
         (o) => o.type === 'text' && o.text && o.text.trim()
       );
       for (const uo of userTextObjs) {
-        const fSize = Math.max(9, Math.round(uo.fontSizeNorm * pageH * 0.75));
-        const lines = uo.text.replace(/\r\n/g, '\n').split('\n');
+        const fontSizePt = Math.max(8, uo.fontSizeNorm * pageH);
+        const padXPt = (uo.padXNorm !== undefined ? uo.padXNorm : 4 / 680) * pageW;
+        const padYPt = (uo.padYNorm !== undefined ? uo.padYNorm : 2 / 960) * pageH;
+        let lines;
+        if (uo.boxWNorm && uo.boxWNorm > 0) {
+          const wmCanvas = document.createElement('canvas');
+          const wmCtx = wmCanvas.getContext('2d');
+          wmCtx.font = `${uo.italic ? 'italic' : 'normal'} ${uo.bold ? '700' : getOpticalNormalWeight(uo)} ${fontSizePt}px ${uo.fontFamily || 'sans-serif'}`;
+          const maxWrapPt = Math.max(10, uo.boxWNorm * pageW - padXPt * 2);
+          lines = wrapTextLinesForBox(uo.text, maxWrapPt, (s) => wmCtx.measureText(s).width);
+        } else {
+          lines = uo.text.replace(/\r\n/g, '\n').split('\n');
+        }
         lines.forEach((ln, lIdx) => {
-          if (!ln.trim()) return;
+          const trimmed = ln.trim();
+          if (!trimmed) return;
+          const leadingSpaces = (ln.match(/^\s*/) || [''])[0].length;
+          const xStart = uo.xNorm * pageW + padXPt + leadingSpaces * fontSizePt * 0.28;
+          const yBaseline = uo.yNorm * pageH + padYPt + (lIdx + 0.82) * (fontSizePt * 1.25);
           rawItems.push({
-            str: ln,
-            x: uo.xNorm * pageW,
-            y: uo.yNorm * pageH + (lIdx + 0.85) * fSize * 1.25,
-            w: ln.length * fSize * 0.55,
-            fontSize: fSize,
+            str: trimmed,
+            x: xStart,
+            y: yBaseline,
+            w: Math.max(4, trimmed.length * fontSizePt * 0.52),
+            fontSize: fontSizePt,
             bold: !!uo.bold
           });
         });
       }
 
+      // Deduplicate faux-bold / overlapping identical PDF spans at the same coordinates
+      rawItems.sort((a, b) => a.y - b.y || a.x - b.x);
+      const dedupedWordItems = [];
+      for (const item of rawItems) {
+        const dup = dedupedWordItems.find(
+          (prev) =>
+            prev.str.trim() === item.str.trim() &&
+            Math.abs(prev.y - item.y) <= Math.max(3.5, item.fontSize * 0.4) &&
+            Math.abs(prev.x - item.x) <= Math.max(4.5, item.fontSize * 0.45)
+        );
+        if (!dup) dedupedWordItems.push(item);
+      }
+      rawItems.length = 0;
+      rawItems.push(...dedupedWordItems);
+
       const sectionChildren = [];
 
       if (rawItems.length === 0) {
-        // Scanned page or pure vector graphic page -> embed crisp full-page visual
-        const snapVp = page.getViewport({ scale: 1.75 });
+        // Scanned page or pure vector graphic page -> render from baked PDF so drawings/signatures appear
+        if (!lazyBakedDocForSnapshots) {
+          const bakedBytes = await buildEditedPdfBytes();
+          lazyBakedDocForSnapshots = await pdfjsLib.getDocument({ data: new Uint8Array(bakedBytes) }).promise;
+        }
+        const snapPage = await lazyBakedDocForSnapshots.getPage(p);
+        const snapVp = snapPage.getViewport({ scale: 1.75 });
         const c = document.createElement('canvas');
         c.width = snapVp.width;
         c.height = snapVp.height;
-        await page.render({ canvasContext: c.getContext('2d'), viewport: snapVp }).promise;
+        await snapPage.render({ canvasContext: c.getContext('2d'), viewport: snapVp }).promise;
         const dataUrl = c.toDataURL('image/jpeg', 0.9);
         const arrBuf = await (await fetch(dataUrl)).arrayBuffer();
 
@@ -3645,6 +3960,11 @@ document.getElementById('btnPdfToWord').addEventListener('click', async () => {
       });
     }
 
+    try { await tempDoc.destroy(); } catch (_) {}
+    if (lazyBakedDocForSnapshots) {
+      try { await lazyBakedDocForSnapshots.destroy(); } catch (_) {}
+    }
+
     const wordDoc = new Document({ sections: docSections });
     const blob = await Packer.toBlob(wordDoc);
     downloadBlob(blob, `${baseName}.docx`);
@@ -3891,17 +4211,32 @@ async function analyzePdfPageForExcel(page, pageNum, includeWorkspaceEdits = fal
       (o) => o.type === 'text' && o.text && o.text.trim()
     );
     for (const uo of userTexts) {
-      const fSize = Math.max(8.5, Math.round(uo.fontSizeNorm * pageH * 0.78));
+      const fontSizePt = Math.max(8.5, uo.fontSizeNorm * pageH);
+      const padXPt = (uo.padXNorm !== undefined ? uo.padXNorm : 4 / 680) * pageW;
+      const padYPt = (uo.padYNorm !== undefined ? uo.padYNorm : 2 / 960) * pageH;
       const cleanHex = 'FF' + (uo.color || '#000000').replace('#', '').toUpperCase().padStart(6, '0');
-      const lines = uo.text.replace(/\r\n/g, '\n').split('\n');
+      let lines;
+      if (uo.boxWNorm && uo.boxWNorm > 0) {
+        const wmCanvas = document.createElement('canvas');
+        const wmCtx = wmCanvas.getContext('2d');
+        wmCtx.font = `${uo.italic ? 'italic' : 'normal'} ${uo.bold ? '700' : getOpticalNormalWeight(uo)} ${fontSizePt}px ${uo.fontFamily || 'sans-serif'}`;
+        const maxWrapPt = Math.max(10, uo.boxWNorm * pageW - padXPt * 2);
+        lines = wrapTextLinesForBox(uo.text, maxWrapPt, (s) => wmCtx.measureText(s).width);
+      } else {
+        lines = uo.text.replace(/\r\n/g, '\n').split('\n');
+      }
       lines.forEach((ln, lIdx) => {
-        if (!ln.trim()) return;
+        const trimmed = ln.trim();
+        if (!trimmed) return;
+        const leadingSpaces = (ln.match(/^\s*/) || [''])[0].length;
+        const xStart = uo.xNorm * pageW + padXPt + leadingSpaces * fontSizePt * 0.28;
+        const yBaseline = uo.yNorm * pageH + padYPt + (lIdx + 0.82) * (fontSizePt * 1.25);
         rawItems.push({
-          str: ln,
-          x: uo.xNorm * pageW,
-          y: uo.yNorm * pageH + (lIdx + 0.85) * fSize * 1.25,
-          w: ln.trim().length * fSize * 0.54,
-          fontSize: fSize,
+          str: trimmed,
+          x: xStart,
+          y: yBaseline,
+          w: Math.max(3, trimmed.length * fontSizePt * 0.52),
+          fontSize: fontSizePt,
           bold: !!uo.bold,
           colorHex: cleanHex
         });
@@ -3909,12 +4244,32 @@ async function analyzePdfPageForExcel(page, pageNum, includeWorkspaceEdits = fal
     }
   }
 
+  // Deduplicate overlapping identical text spans (protects against faux-bold double-drawn PDF glyphs)
+  if (rawItems.length > 1) {
+    rawItems.sort((a, b) => a.y - b.y || a.x - b.x);
+    const uniqueItems = [];
+    for (const item of rawItems) {
+      const isDuplicateOverlap = uniqueItems.some(
+        (prev) =>
+          prev.str.trim() === item.str.trim() &&
+          Math.abs(prev.y - item.y) <= Math.max(3.5, item.fontSize * 0.4) &&
+          Math.abs(prev.x - item.x) <= Math.max(4.5, item.fontSize * 0.45)
+      );
+      if (!isDuplicateOverlap) {
+        uniqueItems.push(item);
+      }
+    }
+    rawItems.length = 0;
+    rawItems.push(...uniqueItems);
+  }
+
   if (rawItems.length === 0) {
-    const snapVp = page.getViewport({ scale: 1.6 });
+    const renderPage = arguments[3] || page;
+    const snapVp = renderPage.getViewport({ scale: 1.6 });
     const c = document.createElement('canvas');
     c.width = Math.round(snapVp.width);
     c.height = Math.round(snapVp.height);
-    await page.render({ canvasContext: c.getContext('2d'), viewport: snapVp }).promise;
+    await renderPage.render({ canvasContext: c.getContext('2d'), viewport: snapVp }).promise;
     return {
       pageNum,
       pageW,
@@ -4447,13 +4802,15 @@ document.getElementById('btnConfirmPdfToExcel')?.addEventListener('click', async
     let sourceBytes;
     let baseName;
 
+    let lazyBakedExcelDoc = null;
     if (useExternal) {
       sourceBytes = new Uint8Array(externalExcelPdfFile.bytes);
       baseName = externalExcelPdfFile.name.replace(/\.pdf$/i, '') || 'document';
     } else {
       syncDomTextObjectsToState();
-      const baked = await buildEditedPdfBytes();
-      sourceBytes = new Uint8Array(baked);
+      // IMPORTANT: Use unbaked base state.pdfBytes for PDF.js text extraction so vector-drawn
+      // user text edits are NEVER extracted from the PDF stream AND appended again from state.pageEdits!
+      sourceBytes = new Uint8Array(state.pdfBytes);
       baseName = state.fileName.replace(/\.pdf$/i, '') || 'document';
     }
 
@@ -4463,11 +4820,28 @@ document.getElementById('btnConfirmPdfToExcel')?.addEventListener('click', async
     for (let p = 1; p <= tempDoc.numPages; p++) {
       setLoading(true, `Analyzing layout, vector grids & tables (Page ${p}/${tempDoc.numPages})...`);
       const page = await tempDoc.getPage(p);
-      const analysis = await analyzePdfPageForExcel(page, p, !useExternal);
+      let snapFallbackPage = null;
+      // Only if this page has edits on a pure scanned page with zero text, prepare baked snapshot doc lazily
+      if (!useExternal && state.pageEdits[p] && (state.pageEdits[p].strokes?.length || state.pageEdits[p].objects?.length)) {
+        const quickTxt = await page.getTextContent();
+        const hasAnyText = quickTxt.items.some((i) => i.str && i.str.trim()) ||
+          (state.pageEdits[p].objects || []).some((o) => o.type === 'text' && o.text && o.text.trim());
+        if (!hasAnyText) {
+          if (!lazyBakedExcelDoc) {
+            const baked = await buildEditedPdfBytes();
+            lazyBakedExcelDoc = await pdfjsLib.getDocument({ data: new Uint8Array(baked) }).promise;
+          }
+          snapFallbackPage = await lazyBakedExcelDoc.getPage(p);
+        }
+      }
+      const analysis = await analyzePdfPageForExcel(page, p, !useExternal, snapFallbackPage);
       pageAnalyses.push(analysis);
     }
 
     try { await tempDoc.destroy(); } catch (_) {}
+    if (lazyBakedExcelDoc) {
+      try { await lazyBakedExcelDoc.destroy(); } catch (_) {}
+    }
 
     if (!window.ExcelJS) {
       const fallbackBlob = buildFallbackSpreadsheetXml(pageAnalyses, smartNumbers);

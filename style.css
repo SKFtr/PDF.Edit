@@ -1168,8 +1168,8 @@ body {
 
 /* Text Box Object — Zero extra top offset so DOM & PDF Canvas match 1:1 */
 .placed-text-content {
-  min-width: 48px;
-  min-height: 20px;
+  min-width: 24px;
+  min-height: 16px;
   padding: 2px 4px;
   margin: 0;
   outline: none;
@@ -2035,4 +2035,31 @@ label.mini-btn svg {
 .canvas-stage.dragover-active {
   outline: 2px dashed #38bdf8;
   outline-offset: -8px;
+}
+
+/* Right-Edge Text Box Width / Wrap Resize Handle */
+.obj-width-handle {
+  position: absolute;
+  width: 7px;
+  height: 20px;
+  max-height: 75%;
+  right: -5px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: linear-gradient(180deg, #38bdf8, #8b5cf6);
+  border: 1.5px solid #ffffff;
+  border-radius: 999px;
+  cursor: ew-resize;
+  display: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.42);
+  z-index: 25;
+}
+
+.obj-width-handle:hover {
+  transform: translateY(-50%) scale(1.15);
+}
+
+.placed-obj:hover .obj-width-handle,
+.placed-obj.selected .obj-width-handle {
+  display: block;
 }
