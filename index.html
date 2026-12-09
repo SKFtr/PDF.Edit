@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BanglaPDF Studio Pro v2 — Complete Web PDF Editor</title>
+  <title>BanglaPDF Studio Pro v3 — Complete Web PDF Editor</title>
 
   <!-- Google Fonts: Inter + Bengali Unicode Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600;700&family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <!-- Stylesheet -->
   <link rel="stylesheet" href="style.css" />
@@ -27,7 +27,7 @@
       <div class="brand-logo">PDF</div>
       <div class="brand-text">
         <h1>PDF Studio Pro</h1>
-        <span>EN &amp; বাংলা Editor v2</span>
+        <span>EN &amp; বাংলা Editor v3 (Ultra-Crisp)</span>
       </div>
     </div>
 
@@ -219,15 +219,15 @@
         <div class="prop-section">
           <label class="prop-label">Color Palette</label>
           <div class="color-row">
-            <input type="color" id="activeColorPicker" value="#e11d48" />
+            <input type="color" id="activeColorPicker" value="#000000" title="Pick any pure PDF ink color" />
             <div class="color-swatches" id="colorSwatches">
-              <button class="swatch" data-color="#111827" style="background:#111827"></button>
-              <button class="swatch" data-color="#1d4ed8" style="background:#1d4ed8"></button>
-              <button class="swatch active" data-color="#e11d48" style="background:#e11d48"></button>
-              <button class="swatch" data-color="#16a34a" style="background:#16a34a"></button>
-              <button class="swatch" data-color="#d97706" style="background:#d97706"></button>
-              <button class="swatch" data-color="#7c3aed" style="background:#7c3aed"></button>
-              <button class="swatch" data-color="#facc15" style="background:#facc15"></button>
+              <button class="swatch active" data-color="#000000" style="background:#000000" title="Pure PDF Black (#000000)"></button>
+              <button class="swatch" data-color="#0033cc" style="background:#0033cc" title="Deep Document Blue"></button>
+              <button class="swatch" data-color="#cc0000" style="background:#cc0000" title="Vivid Red"></button>
+              <button class="swatch" data-color="#007a1c" style="background:#007a1c" title="Rich Green"></button>
+              <button class="swatch" data-color="#c2410c" style="background:#c2410c" title="Deep Orange"></button>
+              <button class="swatch" data-color="#5b21b6" style="background:#5b21b6" title="Deep Purple"></button>
+              <button class="swatch" data-color="#eab308" style="background:#eab308" title="Highlighter Gold"></button>
             </div>
           </div>
         </div>
@@ -477,26 +477,30 @@
         <!-- Tab 1: Upload Picture -->
         <div id="sigTabUpload" class="sig-tab-pane">
           <label class="upload-zone" for="sigImageInput">
-            <span>Upload Signature Picture (PNG, JPG, JPEG)</span>
+            <span>Upload Signature Picture (PNG, JPG, JPEG — Full HD Preserved)</span>
             <input type="file" id="sigImageInput" accept="image/png,image/jpeg,image/jpg" hidden />
           </label>
-          <label class="checkbox-row" style="margin:10px 0;">
+          <label class="checkbox-row" style="margin:10px 0 6px;">
             <input type="checkbox" id="sigRemoveBg" checked />
             <span>Auto-remove white paper background (Make transparent)</span>
+          </label>
+          <label class="checkbox-row" style="margin:0 0 10px;">
+            <input type="checkbox" id="sigEnhanceInk" checked />
+            <span>Sharpen &amp; darken signature ink contrast (Match real PDF ink)</span>
           </label>
           <div class="sig-preview-box">
             <canvas id="sigUploadPreviewCanvas" width="380" height="140"></canvas>
           </div>
         </div>
 
-        <!-- Tab 2: Draw Signature -->
+        <!-- Tab 2: Draw Signature (4x Retina Super-Sampled 1680x640) -->
         <div id="sigTabDraw" class="sig-tab-pane hidden">
           <div class="sig-draw-controls">
-            <label>Ink Color: <input type="color" id="sigInkColor" value="#0f172a" /></label>
+            <label>Ink Color: <input type="color" id="sigInkColor" value="#000000" /></label>
             <button type="button" class="mini-btn" id="btnClearSigPad">Clear Pad</button>
           </div>
           <div class="sig-preview-box">
-            <canvas id="sigPadCanvas" width="420" height="160"></canvas>
+            <canvas id="sigPadCanvas" width="1680" height="640" style="width:420px;height:160px;"></canvas>
           </div>
         </div>
       </div>

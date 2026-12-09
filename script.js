@@ -25,7 +25,7 @@ if (window.pdfjsLib) {
     'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 }
 
-const { PDFDocument, degrees } = window.PDFLib;
+const { PDFDocument, rgb, degrees, LineCapStyle } = window.PDFLib;
 
 /* ==================== APPLICATION STATE ==================== */
 const state = {
@@ -39,7 +39,7 @@ const state = {
   // Active tool mode: null (direct manipulation) | 'text' | 'pencil' | 'markup' | 'symbol' | 'eraser' | 'crop'
   mode: null,
 
-  activeColor: '#e11d48',
+  activeColor: '#000000',
   activeShape: 'rectangle', // 'rectangle' | 'square' | 'circle' | 'arrow' | 'parallel'
   activeSymbol: '✓',
   textBold: false,
@@ -469,14 +469,407 @@ function highlightActiveThumbnail() {
   });
 }
 
-/* ==================== ACCURATE BAKE ANNOTATIONS INTO PDF-LIB ==================== */
+/* ==================== ULTRA-CRISP VECTOR & 648-DPI STEM-DARKENED PDF EXPORT ==================== */
 /**
- * Pixel-Accurate Text, Shape, Symbol, Pencil & Signature Baking:
- * - Waits for web fonts (Noto Sans Bengali / Hind Siliguri / Inter) so metrics match DOM.
- * - Uses Canvas TextMetrics (`actualBoundingBoxAscent` & `actualBoundingBoxDescent`)
- *   to match CSS `line-height: 1.25` half-leading + `padding: 2px 4px` with zero border
- *   offset (floating drag bar is positioned at `top: -12px` outside `.placed-obj`).
- *   This completely eliminates upward text shift in both Bengali and English!
+ * Converts hex color (#RRGGBB) to integer { r, g, b } (0..255) and PDFLib rgb() (0..1).
+ */
+function parseHexColor(hex) {
+  const clean = (hex || '#000000').replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2]
+      : clean.padEnd(6, '0').slice(0, 6);
+  const num = parseInt(full, 16) || 0;
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  return { r, g, b, pdfRgb: rgb(r / 255, g / 255, b / 255) };
+}
+
+/**
+ * Matches optical stem weight of real PDF fonts (like Arial / Calibri / Nirmala UI).
+ * Web fonts like Noto Sans Bengali & Inter at 400 look thinner than PDF viewer stem-darkened
+ * vector fonts; weight 500 matches native PDF text stroke density without changing bold (700).
+ */
+function getOpticalNormalWeight(fontFamily) {
+  if (/Noto Sans Bengali|Hind Siliguri|Inter/i.test(fontFamily || '')) {
+    return '500';
+  }
+  return '400';
+}
+
+/**
+ * Maps a normalized visual point (u, v) in [0..1] (top-left origin of rotated viewport)
+ * to exact PDF page CropBox coordinates (bottom-left origin) across 0°, 90°, 180°, 270°.
+ */
+function visualPointToPdf(u, v, box, rot) {
+  const bx = box.x;
+  const by = box.y;
+  const bw = box.width;
+  const bh = box.height;
+  if (rot === 0) {
+    return { x: bx + u * bw, y: by + (1 - v) * bh };
+  } else if (rot === 90) {
+    return { x: bx + v * bw, y: by + u * bh };
+  } else if (rot === 180) {
+    return { x: bx + (1 - u) * bw, y: by + v * bh };
+  } else {
+    return { x: bx + (1 - v) * bw, y: by + (1 - u) * bh };
+  }
+}
+
+/**
+ * Maps a normalized visual rectangle [xNorm, yNorm, wNorm, hNorm] to exact pdf-lib
+ * drawImage({ x, y, width, height, rotate }) parameters across 0°, 90°, 180°, 270°.
+ */
+function visualRectToPdfImageParams(xNorm, yNorm, wNorm, hNorm, box, rot) {
+  const bx = box.x;
+  const by = box.y;
+  const bw = box.width;
+  const bh = box.height;
+  if (rot === 0) {
+    return {
+      x: bx + xNorm * bw,
+      y: by + (1 - (yNorm + hNorm)) * bh,
+      width: wNorm * bw,
+      height: hNorm * bh,
+      rotate: degrees(0)
+    };
+  } else if (rot === 90) {
+    return {
+      x: bx + (yNorm + hNorm) * bw,
+      y: by + xNorm * bh,
+      width: wNorm * bh,
+      height: hNorm * bw,
+      rotate: degrees(90)
+    };
+  } else if (rot === 180) {
+    return {
+      x: bx + (1 - xNorm) * bw,
+      y: by + (yNorm + hNorm) * bh,
+      width: wNorm * bw,
+      height: hNorm * bh,
+      rotate: degrees(180)
+    };
+  } else {
+    return {
+      x: bx + (1 - (yNorm + hNorm)) * bw,
+      y: by + (1 - xNorm) * bh,
+      width: wNorm * bh,
+      height: hNorm * bw,
+      rotate: degrees(270)
+    };
+  }
+}
+
+/**
+ * Applies PDF Optical Stem-Darkening & Pure RGB Color Lock to a localized high-DPI text/symbol
+ * canvas. Eliminates HTML5 Canvas linear-alpha edge washout and premultiplied RGB dulling so
+ * black (#000000) and colored glyphs render with 100% native PDF vector contrast & sharpness.
+ */
+function applyPdfInkCrispnessShader(ctx, width, height, targetHexColor) {
+  const { r: tr, g: tg, b: tb } = parseHexColor(targetHexColor);
+  const imgData = ctx.getImageData(0, 0, width, height);
+  const d = imgData.data;
+
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3];
+    if (a === 0) continue;
+
+    // Lock RGB channels to 100% pure un-faded target ink color
+    d[i] = tr;
+    d[i + 1] = tg;
+    d[i + 2] = tb;
+
+    // Apply sRGB gamma + PDF stem-darkening curve so glyph cores are solid 255
+    // and anti-aliased edges match Adobe Acrobat / Chrome PDFium vector font rendering
+    if (a >= 175) {
+      d[i + 3] = 255;
+    } else if (a < 10) {
+      d[i + 3] = 0;
+    } else {
+      const norm = a / 255;
+      const boosted = Math.round(Math.pow(norm, 0.50) * 255 * 1.12);
+      d[i + 3] = boosted > 255 ? 255 : boosted;
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+}
+
+/**
+ * Draws a Markup Shape (Rectangle, Square, Circle/Ellipse, Arrow, Parallel Lines)
+ * as 100% Native PDF Vector Graphics (infinite resolution, zero blur, pure RGB color).
+ */
+function drawMarkupShapeNativeVector(pdfPage, obj, box, rot, visW) {
+  const { pdfRgb } = parseHexColor(obj.color);
+  const sw = Math.max(1.0, obj.strokeNorm * visW);
+
+  const pTL = visualPointToPdf(obj.xNorm, obj.yNorm, box, rot);
+  const pBR = visualPointToPdf(obj.xNorm + obj.wNorm, obj.yNorm + obj.hNorm, box, rot);
+  const minX = Math.min(pTL.x, pBR.x);
+  const maxX = Math.max(pTL.x, pBR.x);
+  const minY = Math.min(pTL.y, pBR.y);
+  const maxY = Math.max(pTL.y, pBR.y);
+  const rectW = Math.max(1, maxX - minX);
+  const rectH = Math.max(1, maxY - minY);
+
+  if (obj.shape === 'rectangle' || obj.shape === 'square') {
+    const opts = {
+      x: minX,
+      y: minY,
+      width: rectW,
+      height: rectH,
+      borderColor: pdfRgb,
+      borderWidth: sw,
+      borderOpacity: 1
+    };
+    if (obj.fill) {
+      opts.color = pdfRgb;
+      opts.opacity = 0.18;
+    }
+    pdfPage.drawRectangle(opts);
+  } else if (obj.shape === 'circle') {
+    const opts = {
+      x: minX + rectW / 2,
+      y: minY + rectH / 2,
+      xScale: rectW / 2,
+      yScale: rectH / 2,
+      borderColor: pdfRgb,
+      borderWidth: sw,
+      borderOpacity: 1
+    };
+    if (obj.fill) {
+      opts.color = pdfRgb;
+      opts.opacity = 0.18;
+    }
+    pdfPage.drawEllipse(opts);
+  } else if (obj.shape === 'arrow') {
+    const visH = rot === 90 || rot === 270 ? box.width : box.height;
+    const wPt = obj.wNorm * visW;
+    const hPt = obj.hNorm * visH;
+    const headLenNorm = Math.min(Math.max(sw * 4, 10), Math.max(10, wPt * 0.35)) / visW;
+    const headHalfHNorm = Math.min(Math.max(sw * 2.6, 6.5), Math.max(6.5, hPt * 0.45)) / visH;
+
+    const midV = obj.yNorm + obj.hNorm / 2;
+    const startPt = visualPointToPdf(obj.xNorm, midV, box, rot);
+    const shaftEndPt = visualPointToPdf(
+      Math.max(obj.xNorm, obj.xNorm + obj.wNorm - headLenNorm * 0.7),
+      midV,
+      box,
+      rot
+    );
+    const tipPt = visualPointToPdf(obj.xNorm + obj.wNorm, midV, box, rot);
+    const wing1Pt = visualPointToPdf(
+      obj.xNorm + obj.wNorm - headLenNorm,
+      midV - headHalfHNorm,
+      box,
+      rot
+    );
+    const wing2Pt = visualPointToPdf(
+      obj.xNorm + obj.wNorm - headLenNorm,
+      midV + headHalfHNorm,
+      box,
+      rot
+    );
+
+    pdfPage.drawLine({
+      start: startPt,
+      end: shaftEndPt,
+      thickness: sw,
+      color: pdfRgb,
+      opacity: 1,
+      lineCap: LineCapStyle.Round
+    });
+
+    const svgTri = `M ${tipPt.x.toFixed(3)} ${(-tipPt.y).toFixed(3)} L ${wing1Pt.x.toFixed(3)} ${(-wing1Pt.y).toFixed(3)} L ${wing2Pt.x.toFixed(3)} ${(-wing2Pt.y).toFixed(3)} Z`;
+    pdfPage.drawSvgPath(svgTri, {
+      x: 0,
+      y: 0,
+      color: pdfRgb,
+      opacity: 1,
+      borderWidth: 0
+    });
+  } else if (obj.shape === 'parallel') {
+    const offNorm = Math.max(0.004, obj.hNorm * 0.28);
+    const a1 = visualPointToPdf(obj.xNorm, obj.yNorm + offNorm, box, rot);
+    const a2 = visualPointToPdf(obj.xNorm + obj.wNorm, obj.yNorm + offNorm, box, rot);
+    const b1 = visualPointToPdf(obj.xNorm, obj.yNorm + obj.hNorm - offNorm, box, rot);
+    const b2 = visualPointToPdf(obj.xNorm + obj.wNorm, obj.yNorm + obj.hNorm - offNorm, box, rot);
+
+    pdfPage.drawLine({
+      start: a1,
+      end: a2,
+      thickness: sw,
+      color: pdfRgb,
+      opacity: 1,
+      lineCap: LineCapStyle.Round
+    });
+    pdfPage.drawLine({
+      start: b1,
+      end: b2,
+      thickness: sw,
+      color: pdfRgb,
+      opacity: 1,
+      lineCap: LineCapStyle.Round
+    });
+  }
+}
+
+/**
+ * Renders a single Text Box (Bengali & English) at Ultra-HD 648 DPI (9x localized scale)
+ * with exact baseline positioning, PDF optical stem-darkening, pure RGB color lock, and
+ * optional native vector white background rectangle.
+ */
+async function embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box, rot) {
+  if (!obj.text || !obj.text.trim()) return;
+
+  const fontSizePt = Math.max(4, obj.fontSizeNorm * baseH);
+  const weight = obj.bold ? '700' : getOpticalNormalWeight(obj.fontFamily);
+  const style = obj.italic ? 'italic' : 'normal';
+  const lines = obj.text.replace(/\r\n/g, '\n').split('\n');
+  const lineHeightPt = fontSizePt * 1.25;
+
+  const padXPt = (obj.padXNorm !== undefined ? obj.padXNorm : 4 / 680) * baseW;
+  const padYPt = (obj.padYNorm !== undefined ? obj.padYNorm : 2 / 960) * baseH;
+
+  const measureCanvas = document.createElement('canvas');
+  measureCanvas.width = 16;
+  measureCanvas.height = 16;
+  const mCtx = measureCanvas.getContext('2d');
+  mCtx.font = `${style} ${weight} ${fontSizePt}px ${obj.fontFamily}`;
+
+  let maxLineWPt = 12;
+  lines.forEach((ln) => {
+    const w = mCtx.measureText(ln).width;
+    if (w > maxLineWPt) maxLineWPt = w;
+  });
+
+  const boxXPt = obj.xNorm * baseW;
+  const boxYPt = obj.yNorm * baseH;
+  const contentWPt = maxLineWPt + padXPt * 2;
+  const contentHPt = lines.length * lineHeightPt + padYPt * 2;
+
+  if (obj.bgFill) {
+    const pTL = visualPointToPdf(boxXPt / baseW, boxYPt / baseH, box, rot);
+    const pBR = visualPointToPdf(
+      (boxXPt + contentWPt) / baseW,
+      (boxYPt + contentHPt) / baseH,
+      box,
+      rot
+    );
+    pdfPage.drawRectangle({
+      x: Math.min(pTL.x, pBR.x),
+      y: Math.min(pTL.y, pBR.y),
+      width: Math.abs(pBR.x - pTL.x),
+      height: Math.abs(pBR.y - pTL.y),
+      color: rgb(1, 1, 1),
+      opacity: 1,
+      borderWidth: 0
+    });
+  }
+
+  const bleedPt = Math.max(8, Math.ceil(fontSizePt * 0.85));
+  const patchXPt = boxXPt - bleedPt;
+  const patchYPt = boxYPt - bleedPt;
+  const patchWPt = contentWPt + bleedPt * 2;
+  const patchHPt = contentHPt + bleedPt * 2;
+
+  const TARGET_SCALE = 9.0;
+  const maxDimPt = Math.max(patchWPt, patchHPt, 1);
+  const scale = Math.min(TARGET_SCALE, 4096 / maxDimPt);
+
+  const canvasW = Math.max(4, Math.round(patchWPt * scale));
+  const canvasH = Math.max(4, Math.round(patchHPt * scale));
+  const scaleX = canvasW / patchWPt;
+  const scaleY = canvasH / patchHPt;
+
+  const offCanvas = document.createElement('canvas');
+  offCanvas.width = canvasW;
+  offCanvas.height = canvasH;
+  const ctx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+  ctx.save();
+  ctx.scale(scaleX, scaleY);
+  ctx.font = `${style} ${weight} ${fontSizePt}px ${obj.fontFamily}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = obj.color || '#000000';
+
+  const sampleMetrics = ctx.measureText('Agকক্ষ');
+  const ascentPt = sampleMetrics.actualBoundingBoxAscent || fontSizePt * 0.82;
+  const descentPt = sampleMetrics.actualBoundingBoxDescent || fontSizePt * 0.22;
+  const halfLeadingPt = (lineHeightPt - (ascentPt + descentPt)) / 2;
+  const firstBaselineOffsetPt = padYPt + halfLeadingPt + ascentPt;
+
+  lines.forEach((ln, idx) => {
+    const drawXPt = bleedPt + padXPt;
+    const drawYPt = bleedPt + firstBaselineOffsetPt + idx * lineHeightPt;
+    ctx.fillText(ln, drawXPt, drawYPt);
+  });
+  ctx.restore();
+
+  applyPdfInkCrispnessShader(ctx, canvasW, canvasH, obj.color || '#000000');
+
+  const pngImage = await pdfDoc.embedPng(offCanvas.toDataURL('image/png'));
+  const drawParams = visualRectToPdfImageParams(
+    patchXPt / baseW,
+    patchYPt / baseH,
+    patchWPt / baseW,
+    patchHPt / baseH,
+    box,
+    rot
+  );
+  pdfPage.drawImage(pngImage, drawParams);
+}
+
+/**
+ * Renders a Colored Symbol Stamp at Ultra-HD 648 DPI (9x localized scale) with pure color lock.
+ */
+async function embedUltraCrispSymbolObject(pdfDoc, pdfPage, obj, baseW, baseH, box, rot) {
+  const boxWPt = Math.max(6, obj.wNorm * baseW);
+  const boxHPt = Math.max(6, obj.hNorm * baseH);
+  const scale = Math.min(9.0, 2048 / Math.max(boxWPt, boxHPt, 1));
+
+  const canvasW = Math.max(8, Math.round(boxWPt * scale));
+  const canvasH = Math.max(8, Math.round(boxHPt * scale));
+  const offCanvas = document.createElement('canvas');
+  offCanvas.width = canvasW;
+  offCanvas.height = canvasH;
+  const ctx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+  const fontPx = Math.min(canvasW, canvasH) * 0.86;
+  ctx.font = `600 ${fontPx}px 'Inter', 'Noto Sans Bengali', sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = obj.color || '#000000';
+  ctx.fillText(obj.symbol, canvasW / 2, canvasH / 2);
+
+  // Only apply flat RGB color lock if symbol is monochromatic glyph (not multicolor emoji like 📌/🔒)
+  const symStr = obj.symbol || '';
+  const isMulticolorEmoji = /[\u{1F300}-\u{1FAFF}]/u.test(symStr);
+  if (!isMulticolorEmoji) {
+    applyPdfInkCrispnessShader(ctx, canvasW, canvasH, obj.color || '#000000');
+  }
+
+  const pngImage = await pdfDoc.embedPng(offCanvas.toDataURL('image/png'));
+  const drawParams = visualRectToPdfImageParams(
+    obj.xNorm,
+    obj.yNorm,
+    obj.wNorm,
+    obj.hNorm,
+    box,
+    rot
+  );
+  pdfPage.drawImage(pngImage, drawParams);
+}
+
+/**
+ * Builds the final edited PDF bytes:
+ * - Pencil & Highlighter strokes -> 100% Native PDF Vector Paths (infinite sharpness, pure color)
+ * - Markup Shapes -> 100% Native PDF Vector Primitives (infinite sharpness, pure color)
+ * - Text (Bengali & English) & Symbols -> 648 DPI (9x) Localized Patches with PDF Optical
+ *   Stem-Darkening & Pure RGB Color Lock (matches real PDF vector text density & sharpness)
+ * - Signatures -> Embedded directly at full native resolution (zero page-canvas re-rasterization)
  */
 async function buildEditedPdfBytes() {
   if (!state.pdfBytes) return null;
@@ -488,7 +881,6 @@ async function buildEditedPdfBytes() {
 
   const pdfDoc = await PDFDocument.load(state.pdfBytes);
   const pages = pdfDoc.getPages();
-  const RENDER_MULTIPLIER = 2.5;
 
   for (let p = 1; p <= pages.length; p++) {
     const edits = state.pageEdits[p];
@@ -498,198 +890,59 @@ async function buildEditedPdfBytes() {
 
     const pdfJsPage = await state.pdfJsDoc.getPage(p);
     const baseVp = pdfJsPage.getViewport({ scale: 1.0 });
-    const offW = Math.round(baseVp.width * RENDER_MULTIPLIER);
-    const offH = Math.round(baseVp.height * RENDER_MULTIPLIER);
-
-    const offCanvas = document.createElement('canvas');
-    offCanvas.width = offW;
-    offCanvas.height = offH;
-    const ctx = offCanvas.getContext('2d');
-
-    // 1. Freehand Pencil & Highlighter Strokes
-    for (const stroke of edits.strokes) {
-      if (stroke.points.length < 2) continue;
-      ctx.save();
-      ctx.strokeStyle = stroke.color;
-      ctx.globalAlpha = stroke.isHighlighter ? 0.35 : 1.0;
-      ctx.lineWidth = stroke.widthNorm * offW;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(stroke.points[0].x * offW, stroke.points[0].y * offH);
-      for (let i = 1; i < stroke.points.length; i++) {
-        ctx.lineTo(stroke.points[i].x * offW, stroke.points[i].y * offH);
-      }
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 2. Placed Objects: Text (EN/বাংলা), Resizable Markup Shapes, Resizable Symbols, Signatures
-    for (const obj of edits.objects) {
-      const x = obj.xNorm * offW;
-      const y = obj.yNorm * offH;
-
-      if (obj.type === 'text') {
-        if (!obj.text || !obj.text.trim()) continue;
-        ctx.save();
-        const pxSize = obj.fontSizeNorm * offH;
-        const weight = obj.bold ? '700' : '400';
-        const style = obj.italic ? 'italic' : 'normal';
-        ctx.font = `${style} ${weight} ${pxSize}px ${obj.fontFamily}`;
-        ctx.textBaseline = 'alphabetic';
-
-        const lines = obj.text.replace(/\r\n/g, '\n').split('\n');
-        const lineHeight = pxSize * 1.25; // Matches CSS `.placed-text-content { line-height: 1.25 }`
-
-        // Match exact CSS padding (`padding: 2px 4px` at working zoom scale)
-        const padX = (obj.padXNorm !== undefined ? obj.padXNorm : 4 / 680) * offW;
-        const padY = (obj.padYNorm !== undefined ? obj.padYNorm : 2 / 960) * offH;
-
-        // Measure font ascent & descent to replicate browser CSS line-box baseline positioning
-        const sampleMetrics = ctx.measureText('Agকক্ষ');
-        const ascent = sampleMetrics.actualBoundingBoxAscent || pxSize * 0.82;
-        const descent = sampleMetrics.actualBoundingBoxDescent || pxSize * 0.22;
-        const contentH = ascent + descent;
-        const halfLeading = (lineHeight - contentH) / 2;
-        const firstBaselineOffset = padY + halfLeading + ascent;
-
-        if (obj.bgFill) {
-          let maxW = 0;
-          lines.forEach((ln) => {
-            const w = ctx.measureText(ln).width;
-            if (w > maxW) maxW = w;
-          });
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(x, y, maxW + padX * 2, lines.length * lineHeight + padY * 2);
-        }
-
-        ctx.fillStyle = obj.color;
-        lines.forEach((ln, idx) => {
-          const baselineY = y + firstBaselineOffset + idx * lineHeight;
-          ctx.fillText(ln, x + padX, baselineY);
-        });
-        ctx.restore();
-      } else if (obj.type === 'shape') {
-        drawMarkupShapeOnCanvas(ctx, obj, offW, offH);
-      } else if (obj.type === 'symbol') {
-        ctx.save();
-        const boxW = obj.wNorm * offW;
-        const boxH = obj.hNorm * offH;
-        const fontPx = Math.min(boxW, boxH) * 0.86;
-        ctx.font = `${fontPx}px 'Inter', 'Noto Sans Bengali', sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = obj.color;
-        ctx.fillText(obj.symbol, x + boxW / 2, y + boxH / 2);
-        ctx.restore();
-      } else if (obj.type === 'signature') {
-        const img = await loadImageAsync(obj.dataUrl);
-        ctx.drawImage(img, x, y, obj.wNorm * offW, obj.hNorm * offH);
-      }
-    }
-
-    const pngDataUrl = offCanvas.toDataURL('image/png');
-    const pngImage = await pdfDoc.embedPng(pngDataUrl);
+    const baseW = baseVp.width;
+    const baseH = baseVp.height;
 
     const pdfPage = pages[p - 1];
     const box = pdfPage.getCropBox();
     const rot = ((pdfPage.getRotation().angle % 360) + 360) % 360;
+    const visW = rot === 90 || rot === 270 ? box.height : box.width;
 
-    if (rot === 0) {
-      pdfPage.drawImage(pngImage, {
-        x: box.x,
-        y: box.y,
-        width: box.width,
-        height: box.height,
-        rotate: degrees(0)
-      });
-    } else if (rot === 90) {
-      pdfPage.drawImage(pngImage, {
-        x: box.x + box.width,
-        y: box.y,
-        width: box.height,
-        height: box.width,
-        rotate: degrees(90)
-      });
-    } else if (rot === 180) {
-      pdfPage.drawImage(pngImage, {
-        x: box.x + box.width,
-        y: box.y + box.height,
-        width: box.width,
-        height: box.height,
-        rotate: degrees(180)
-      });
-    } else if (rot === 270) {
-      pdfPage.drawImage(pngImage, {
-        x: box.x,
-        y: box.y + box.height,
-        width: box.height,
-        height: box.width,
-        rotate: degrees(270)
-      });
+    // 1. Native PDF Vector Freehand Pencil & Highlighter Strokes
+    for (const stroke of edits.strokes) {
+      if (stroke.points.length < 2) continue;
+      const { pdfRgb } = parseHexColor(stroke.color);
+      const thickness = Math.max(0.75, stroke.widthNorm * visW);
+      const opacity = stroke.isHighlighter ? 0.36 : 1.0;
+
+      for (let i = 1; i < stroke.points.length; i++) {
+        const ptA = visualPointToPdf(stroke.points[i - 1].x, stroke.points[i - 1].y, box, rot);
+        const ptB = visualPointToPdf(stroke.points[i].x, stroke.points[i].y, box, rot);
+        pdfPage.drawLine({
+          start: ptA,
+          end: ptB,
+          thickness,
+          color: pdfRgb,
+          opacity,
+          lineCap: LineCapStyle.Round
+        });
+      }
+    }
+
+    // 2. Placed Objects: Text (648 DPI Stem-Darkened), Shapes (Native Vector), Symbols (648 DPI), Signatures (Full Native HD)
+    for (const obj of edits.objects) {
+      if (obj.type === 'text') {
+        await embedUltraCrispTextObject(pdfDoc, pdfPage, obj, baseW, baseH, box, rot);
+      } else if (obj.type === 'shape') {
+        drawMarkupShapeNativeVector(pdfPage, obj, box, rot, visW);
+      } else if (obj.type === 'symbol') {
+        await embedUltraCrispSymbolObject(pdfDoc, pdfPage, obj, baseW, baseH, box, rot);
+      } else if (obj.type === 'signature') {
+        const sigPng = await pdfDoc.embedPng(obj.dataUrl);
+        const drawParams = visualRectToPdfImageParams(
+          obj.xNorm,
+          obj.yNorm,
+          obj.wNorm,
+          obj.hNorm,
+          box,
+          rot
+        );
+        pdfPage.drawImage(sigPng, drawParams);
+      }
     }
   }
 
   return await pdfDoc.save();
-}
-
-function drawMarkupShapeOnCanvas(ctx, obj, canvasW, canvasH) {
-  const x = obj.xNorm * canvasW;
-  const y = obj.yNorm * canvasH;
-  const w = obj.wNorm * canvasW;
-  const h = obj.hNorm * canvasH;
-  const sw = Math.max(1.5, obj.strokeNorm * canvasW);
-
-  ctx.save();
-  ctx.strokeStyle = obj.color;
-  ctx.lineWidth = sw;
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-
-  if (obj.shape === 'rectangle' || obj.shape === 'square') {
-    if (obj.fill) {
-      ctx.fillStyle = hexToRgba(obj.color, 0.18);
-      ctx.fillRect(x, y, w, h);
-    }
-    ctx.strokeRect(x, y, w, h);
-  } else if (obj.shape === 'circle') {
-    ctx.beginPath();
-    ctx.ellipse(x + w / 2, y + h / 2, Math.max(1, w / 2), Math.max(1, h / 2), 0, 0, Math.PI * 2);
-    if (obj.fill) {
-      ctx.fillStyle = hexToRgba(obj.color, 0.18);
-      ctx.fill();
-    }
-    ctx.stroke();
-  } else if (obj.shape === 'arrow') {
-    const startX = x;
-    const startY = y + h / 2;
-    const endX = x + w;
-    const endY = y + h / 2;
-    const headLen = Math.min(Math.max(sw * 4, 14), Math.max(14, w * 0.35));
-    const headHalfH = Math.min(Math.max(sw * 2.6, 9), Math.max(9, h * 0.45));
-
-    ctx.beginPath();
-    ctx.moveTo(startX, startY);
-    ctx.lineTo(Math.max(startX, endX - headLen * 0.7), endY);
-    ctx.stroke();
-
-    ctx.fillStyle = obj.color;
-    ctx.beginPath();
-    ctx.moveTo(endX, endY);
-    ctx.lineTo(endX - headLen, endY - headHalfH);
-    ctx.lineTo(endX - headLen, endY + headHalfH);
-    ctx.closePath();
-    ctx.fill();
-  } else if (obj.shape === 'parallel') {
-    const offset = Math.max(4, h * 0.28);
-    ctx.beginPath();
-    ctx.moveTo(x, y + offset);
-    ctx.lineTo(x + w, y + offset);
-    ctx.moveTo(x, y + h - offset);
-    ctx.lineTo(x + w, y + h - offset);
-    ctx.stroke();
-  }
-  ctx.restore();
 }
 
 function loadImageAsync(src) {
@@ -1091,21 +1344,34 @@ function addMarkupShapeQuick(shapeType) {
   renderPlacedObjects(obj.id);
 }
 
-function addSignatureObject(dataUrl) {
+async function addSignatureObject(dataUrl) {
   if (!state.pdfJsDoc) return;
+  let wNorm = 0.24;
+  let hNorm = 0.095;
+  try {
+    const sigImg = await loadImageAsync(dataUrl);
+    const layerW = els.objectLayer.clientWidth || 600;
+    const layerH = els.objectLayer.clientHeight || 840;
+    const targetPxW = layerW * 0.24;
+    const aspect = (sigImg.naturalHeight || 100) / (sigImg.naturalWidth || 250);
+    const targetPxH = Math.min(layerH * 0.25, Math.max(24, targetPxW * aspect));
+    wNorm = targetPxW / layerW;
+    hNorm = targetPxH / layerH;
+  } catch (_) {}
+
   const obj = {
     id: uid(),
     type: 'signature',
     xNorm: 0.32,
     yNorm: 0.68,
-    wNorm: 0.28,
-    hNorm: 0.11,
+    wNorm,
+    hNorm,
     dataUrl
   };
   ensurePageEditSlot(state.currentPage).objects.push(obj);
   setMode(null);
   renderPlacedObjects(obj.id);
-  showToast('Signature placed! Drag to move or resize from bottom-right corner.');
+  showToast('Ultra-HD signature placed! Drag to move or resize from corner.');
 }
 
 function syncDomTextObjectsToState() {
@@ -1251,7 +1517,7 @@ function renderPlacedObjects(focusId = null, focusEditable = false) {
       content.style.fontFamily = obj.fontFamily;
       content.style.fontSize = obj.fontSizeNorm * layerH + 'px';
       content.style.color = obj.color;
-      content.style.fontWeight = obj.bold ? '700' : '400';
+      content.style.fontWeight = obj.bold ? '700' : getOpticalNormalWeight(obj.fontFamily);
       content.style.fontStyle = obj.italic ? 'italic' : 'normal';
       content.style.backgroundColor = obj.bgFill ? '#ffffff' : 'transparent';
 
@@ -2577,10 +2843,11 @@ document.getElementById('btnPdfToWord').addEventListener('click', async () => {
   }
 });
 
-/* ==================== SIGNATURE (PICTURE UPLOAD & DRAW PAD) ==================== */
+/* ==================== SIGNATURE (FULL-HD PICTURE UPLOAD & 4X RETINA DRAW PAD) ==================== */
 const sigUploadCanvas = document.getElementById('sigUploadPreviewCanvas');
 const sigPadCanvas = document.getElementById('sigPadCanvas');
 const sigRemoveBgCheckbox = document.getElementById('sigRemoveBg');
+const sigEnhanceInkCheckbox = document.getElementById('sigEnhanceInk');
 
 document.getElementById('btnOpenSign').addEventListener('click', () => {
   if (!state.pdfJsDoc) {
@@ -2610,9 +2877,51 @@ document.getElementById('sigImageInput').addEventListener('change', async (e) =>
 });
 
 sigRemoveBgCheckbox.addEventListener('change', renderUploadedSignaturePreview);
+sigEnhanceInkCheckbox.addEventListener('change', renderUploadedSignaturePreview);
+
+/**
+ * Processes signature image pixels in-place: removes white/grey paper background
+ * and sharpens/darkens pen ink contrast so camera-scanned signatures match crisp PDF ink.
+ */
+function processSignatureImageData(ctx, w, h, removeBg, enhanceInk) {
+  if (!removeBg && !enhanceInk) return;
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] === 0) continue;
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+    if (removeBg) {
+      if (lum > 218) {
+        d[i + 3] = 0;
+        continue;
+      } else if (lum > 165) {
+        const edgeAlpha = (218 - lum) / 53;
+        d[i + 3] = Math.round(Math.pow(edgeAlpha, 0.72) * d[i + 3]);
+      }
+    }
+
+    if (enhanceInk && d[i + 3] > 0) {
+      if (lum < 195) {
+        const darkenFactor = lum < 95 ? 0.18 : Math.max(0.18, ((lum - 95) / 100) * 0.62);
+        d[i] = Math.round(r * darkenFactor);
+        d[i + 1] = Math.round(g * darkenFactor);
+        d[i + 2] = Math.round(b * darkenFactor);
+        if (lum < 145) {
+          d[i + 3] = Math.min(255, Math.round(d[i + 3] * 1.25));
+        }
+      }
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
 
 function renderUploadedSignaturePreview() {
-  const ctx = sigUploadCanvas.getContext('2d');
+  const ctx = sigUploadCanvas.getContext('2d', { willReadFrequently: true });
   ctx.clearRect(0, 0, sigUploadCanvas.width, sigUploadCanvas.height);
   if (!state.uploadedSigRawImg) return;
 
@@ -2627,47 +2936,121 @@ function renderUploadedSignaturePreview() {
   const y = (sigUploadCanvas.height - h) / 2;
 
   ctx.drawImage(img, x, y, w, h);
-
-  if (sigRemoveBgCheckbox.checked) {
-    const imgData = ctx.getImageData(0, 0, sigUploadCanvas.width, sigUploadCanvas.height);
-    const d = imgData.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      if (lum > 225) {
-        d[i + 3] = 0;
-      } else if (lum > 185) {
-        d[i + 3] = Math.round(((225 - lum) / 40) * d[i + 3]);
-      }
-    }
-    ctx.putImageData(imgData, 0, 0);
-  }
+  processSignatureImageData(
+    ctx,
+    sigUploadCanvas.width,
+    sigUploadCanvas.height,
+    sigRemoveBgCheckbox.checked,
+    sigEnhanceInkCheckbox.checked
+  );
 }
 
+/**
+ * Builds Full-Resolution (up to 2400px native HD) auto-cropped signature PNG from uploaded image
+ * so it never suffers low-resolution preview downscaling.
+ */
+function buildFullResUploadedSignatureDataUrl() {
+  const img = state.uploadedSigRawImg;
+  const MAX_DIM = 2400;
+  const scale = Math.min(1, MAX_DIM / Math.max(img.naturalWidth, img.naturalHeight, 1));
+  const w = Math.max(16, Math.round(img.naturalWidth * scale));
+  const h = Math.max(16, Math.round(img.naturalHeight * scale));
+
+  const fullCanvas = document.createElement('canvas');
+  fullCanvas.width = w;
+  fullCanvas.height = h;
+  const ctx = fullCanvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+
+  processSignatureImageData(
+    ctx,
+    w,
+    h,
+    sigRemoveBgCheckbox.checked,
+    sigEnhanceInkCheckbox.checked
+  );
+
+  return trimTransparentCanvasToDataUrl(fullCanvas);
+}
+
+function trimTransparentCanvasToDataUrl(sourceCanvas) {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+  const d = ctx.getImageData(0, 0, w, h).data;
+
+  let minX = w, minY = h, maxX = 0, maxY = 0;
+  let found = false;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (d[(y * w + x) * 4 + 3] > 12) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        found = true;
+      }
+    }
+  }
+  if (!found) return sourceCanvas.toDataURL('image/png');
+
+  const pad = Math.round(Math.max(w, h) * 0.025);
+  const cx = Math.max(0, minX - pad);
+  const cy = Math.max(0, minY - pad);
+  const cw = Math.min(w - cx, maxX - minX + 1 + pad * 2);
+  const ch = Math.min(h - cy, maxY - minY + 1 + pad * 2);
+
+  const trimmed = document.createElement('canvas');
+  trimmed.width = cw;
+  trimmed.height = ch;
+  trimmed.getContext('2d').drawImage(sourceCanvas, cx, cy, cw, ch, 0, 0, cw, ch);
+  return trimmed.toDataURL('image/png');
+}
+
+// 4x Super-Sampled Retina Signature Drawing Pad (1680x640 internal resolution on 420x160 CSS box)
 let sigDrawing = false;
 let sigHasStrokes = false;
+let sigLastPt = null;
 const sigPadCtx = sigPadCanvas.getContext('2d');
+
+function getSigPadCoords(e) {
+  const r = sigPadCanvas.getBoundingClientRect();
+  const scaleX = sigPadCanvas.width / r.width;
+  const scaleY = sigPadCanvas.height / r.height;
+  return {
+    x: (e.clientX - r.left) * scaleX,
+    y: (e.clientY - r.top) * scaleY
+  };
+}
 
 sigPadCanvas.addEventListener('pointerdown', (e) => {
   sigDrawing = true;
   sigHasStrokes = true;
-  const r = sigPadCanvas.getBoundingClientRect();
+  const pt = getSigPadCoords(e);
+  sigLastPt = pt;
   sigPadCtx.strokeStyle = document.getElementById('sigInkColor').value;
-  sigPadCtx.lineWidth = 2.6;
+  sigPadCtx.lineWidth = 10.5;
   sigPadCtx.lineCap = 'round';
   sigPadCtx.lineJoin = 'round';
   sigPadCtx.beginPath();
-  sigPadCtx.moveTo(e.clientX - r.left, e.clientY - r.top);
+  sigPadCtx.moveTo(pt.x, pt.y);
 });
 
 sigPadCanvas.addEventListener('pointermove', (e) => {
-  if (!sigDrawing) return;
-  const r = sigPadCanvas.getBoundingClientRect();
-  sigPadCtx.lineTo(e.clientX - r.left, e.clientY - r.top);
+  if (!sigDrawing || !sigLastPt) return;
+  const pt = getSigPadCoords(e);
+  const midX = (sigLastPt.x + pt.x) / 2;
+  const midY = (sigLastPt.y + pt.y) / 2;
+  sigPadCtx.quadraticCurveTo(sigLastPt.x, sigLastPt.y, midX, midY);
   sigPadCtx.stroke();
+  sigPadCtx.beginPath();
+  sigPadCtx.moveTo(midX, midY);
+  sigLastPt = pt;
 });
 
 window.addEventListener('pointerup', () => {
   sigDrawing = false;
+  sigLastPt = null;
 });
 
 document.getElementById('btnClearSigPad').addEventListener('click', () => {
@@ -2681,14 +3064,16 @@ document.getElementById('btnInsertSignature').addEventListener('click', () => {
       showToast('Please upload a signature picture first.');
       return;
     }
-    addSignatureObject(sigUploadCanvas.toDataURL('image/png'));
+    const hdDataUrl = buildFullResUploadedSignatureDataUrl();
+    addSignatureObject(hdDataUrl);
     closeModal('signModal');
   } else {
     if (!sigHasStrokes) {
       showToast('Please draw your signature on the pad first.');
       return;
     }
-    addSignatureObject(sigPadCanvas.toDataURL('image/png'));
+    const hdPadUrl = trimTransparentCanvasToDataUrl(sigPadCanvas);
+    addSignatureObject(hdPadUrl);
     closeModal('signModal');
   }
 });

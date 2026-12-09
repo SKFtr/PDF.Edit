@@ -550,7 +550,7 @@ body {
 .placed-obj:hover,
 .placed-obj.selected {
   outline-color: var(--accent);
-  background-color: rgba(59, 130, 246, 0.03);
+  background-color: transparent;
 }
 
 .object-layer.eraser-mode .placed-obj:hover {
@@ -634,6 +634,8 @@ body {
   cursor: text;
   line-height: 1.25;
   user-select: text;
+  text-rendering: geometricPrecision;
+  font-synthesis: weight style;
 }
 
 /* Resizable Symbol Object */
