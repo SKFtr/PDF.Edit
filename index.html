@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PDF Studio Pro v8 — Nebula Edition (EN & বাংলা)</title>
+  <title>PDF Studio Pro v9 — Nebula Edition (EN & বাংলা)</title>
 
   <!-- Google Fonts: Inter + Bengali Unicode Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -19,6 +19,8 @@
   <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
   <!-- docx (Exact Layout & Table PDF to Word .docx Generation) -->
   <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.min.js"></script>
+  <!-- ExcelJS (Document-Wise Styled PDF to Excel .xlsx Generation) -->
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 </head>
 <body>
   <!-- Ambient Black-Purple-Blue Cosmic Nebula Background -->
@@ -29,142 +31,171 @@
     <div class="nebula-grid"></div>
   </div>
 
-  <!-- Top Header & Primary Toolbar -->
+  <!-- Tier 1: Executive Document & Conversion Header (Organized Single-Row Architecture) -->
   <header class="topbar">
-    <div class="brand">
-      <div class="brand-logo">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-          <polyline points="14 2 14 8 20 8"/>
-          <path d="M9 15h6M9 11h3"/>
-        </svg>
+    <!-- Left: Brand Identity + Live Document Pill -->
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="brand-logo">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <path d="M9 15h6M9 11h3"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>PDF Studio <span class="pro-tag">PRO</span></h1>
+          <span>EN &amp; বাংলা Nebula Suite</span>
+        </div>
       </div>
-      <div class="brand-text">
-        <h1>PDF Studio <span class="pro-tag">PRO</span></h1>
-        <span>EN &amp; বাংলা Nebula Suite</span>
+
+      <div class="doc-file-pill" title="Currently active PDF document">
+        <span class="doc-status-dot"></span>
+        <span id="fileNameLabel" class="file-badge">No file loaded</span>
       </div>
     </div>
 
-    <!-- File & Conversion Tools -->
-    <div class="toolbar-group">
-      <label class="tool-btn primary-outline" for="openPdfInput" title="Open a PDF file to view and edit">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-        <span>Open PDF</span>
-      </label>
-      <input type="file" id="openPdfInput" accept="application/pdf" hidden />
+    <!-- Center: Categorized Document, Page & Conversion Docks -->
+    <nav class="topbar-center" aria-label="Document &amp; Export Suite">
+      <!-- Pod 1: File -->
+      <div class="toolbar-group">
+        <span class="pod-label">FILE</span>
+        <label class="tool-btn primary-outline" for="openPdfInput" title="Open a PDF file to view and edit">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <span>Open PDF</span>
+        </label>
+        <input type="file" id="openPdfInput" accept="application/pdf" hidden />
 
-      <button class="tool-btn danger-outline" id="btnCloseFile" title="Delete / Close opened file for a fresh workspace">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
-        <span>Delete / Fresh</span>
-      </button>
+        <button class="tool-btn danger-outline" id="btnCloseFile" title="Close &amp; clear opened file for a fresh workspace">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+          <span>Fresh</span>
+        </button>
+      </div>
 
-      <button class="tool-btn" id="btnOpenMerge" title="Merge 100+ PDF files or pages with drag-and-drop">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
-        <span>Merge (100+)</span>
-      </button>
+      <!-- Pod 2: Pages & Batch -->
+      <div class="toolbar-group">
+        <span class="pod-label">PAGES</span>
+        <button class="tool-btn" id="btnOpenMerge" title="Merge 100+ PDF files or pages with drag-and-drop">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+          <span>Merge</span>
+          <em class="btn-micro-badge">100+</em>
+        </button>
 
-      <button class="tool-btn" id="btnOpenOrganize" title="Organize, Add PDFs from storage &amp; Remove Pages">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-        <span>Organize</span>
-      </button>
+        <button class="tool-btn" id="btnOpenOrganize" title="Organize, Add PDFs from storage &amp; Remove Pages">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Organize</span>
+        </button>
 
-      <button class="tool-btn" id="btnOpenImgToPdf" title="Convert JPEG, JPG, PNG images to PDF">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-        <span>IMG to PDF</span>
-      </button>
+        <button class="tool-btn" id="btnOpenImgToPdf" title="Convert JPEG, JPG, PNG images to PDF">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          <span>IMG → PDF</span>
+        </button>
+      </div>
 
-      <button class="tool-btn" id="btnPdfToWord" title="Export PDF with exact Table &amp; Design Layout to Word (.docx)">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M9 13l1.5 5 1.5-4 1.5 4 1.5-5"/></svg>
-        <span>PDF to Word</span>
-      </button>
-    </div>
+      <!-- Pod 3: Smart Export Suite (Word & Excel) -->
+      <div class="toolbar-group">
+        <span class="pod-label">EXPORT</span>
+        <button class="tool-btn export-word-btn" id="btnPdfToWord" title="Export PDF with exact Table &amp; Design Layout to Word (.docx)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8.5 13l1.7 4.5 1.8-3.5 1.8 3.5 1.7-4.5"/></svg>
+          <span>PDF → Word</span>
+        </button>
 
-    <div class="divider"></div>
+        <button class="tool-btn export-excel-btn" id="btnOpenPdfToExcel" title="Wisely export PDF tables, financials &amp; document structure to Excel (.xlsx)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+          <span>PDF → Excel</span>
+        </button>
+      </div>
+    </nav>
 
-    <!-- Interactive Editing Modes (View/Move button removed as requested; click active tool again to deselect) -->
-    <div class="toolbar-group" id="modeToolbar">
-      <button class="tool-btn mode-btn" data-mode="text" title="Add Bengali or English Text">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
-        <span>Text (EN/বাং)</span>
-      </button>
-
-      <button class="tool-btn mode-btn" data-mode="pencil" title="Freehand Pencil &amp; Highlighter (Pencil Cursor)">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>
-        <span>Pencil</span>
-      </button>
-
-      <button class="tool-btn mode-btn" data-mode="markup" title="Resizable Markup Shapes: Rectangle, Square, Circle, Arrow, Parallel Lines">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="11" height="11" rx="1"/><circle cx="16.5" cy="16.5" r="4.5"/></svg>
-        <span>Markup Shapes</span>
-      </button>
-
-      <button class="tool-btn mode-btn" data-mode="symbol" title="Resizable Color Symbols &amp; Stamps">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-        <span>Symbols</span>
-      </button>
-
-      <button class="tool-btn" id="btnOpenSign" title="Insert Signature Image or Draw Signature">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 17c2-3 4-6 6-3s3 5 5 2 3-4 5-1 4 2 4 2"/><line x1="2" y1="21" x2="22" y2="21"/></svg>
-        <span>Sign</span>
-      </button>
-
-      <button class="tool-btn mode-btn" data-mode="eraser" title="Eraser — Click or drag over ANY edit (Pencil, Text, Shapes, Symbols, Signatures) to erase">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21.6 7.4c.8.8.8 2 0 2.8L12 20"/></svg>
-        <span>Eraser</span>
-      </button>
-
-      <button class="tool-btn mode-btn" data-mode="crop" title="Crop Current PDF Page">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6.13 1L6 16a2 2 0 0 0 2 2h15"/><path d="M1 6.13L16 6a2 2 0 0 1 2 2v15"/></svg>
-        <span>Crop</span>
-      </button>
-
-      <button class="tool-btn" id="btnRotateLeft" title="Rotate Page 90° Counter-Clockwise">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-        <span>⟲</span>
-      </button>
-
-      <button class="tool-btn" id="btnRotateRight" title="Rotate Page 90° Clockwise">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-        <span>⟳</span>
-      </button>
-    </div>
-
-    <!-- Save / Export PDF -->
+    <!-- Right: Primary Download CTA -->
     <div class="toolbar-actions">
       <button class="tool-btn accent-btn" id="btnDownloadPdf" title="Save &amp; Download Edited PDF">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span>Download PDF</span>
       </button>
     </div>
   </header>
 
-  <!-- Secondary Subbar: Page Navigation & Zoom Controls -->
+  <!-- Tier 2: Precision Canvas Studio Ribbon (Editing Tools • Page Navigation • Zoom • History) -->
   <div class="subbar">
+    <!-- Left: Pages Drawer Toggle + Active Mode Indicator -->
     <div class="subbar-left">
       <button class="icon-btn" id="btnToggleSidebar" title="Toggle Page Thumbnails">☰ Pages</button>
-      <span id="fileNameLabel" class="file-badge">No file loaded</span>
       <span id="activeModeBadge" class="mode-pill">Direct Manipulation</span>
     </div>
 
-    <div class="subbar-center">
-      <button class="icon-btn" id="btnPrevPage" title="Previous Page">◀</button>
-      <span class="page-indicator">
-        Page <input type="number" id="pageNumberInput" value="1" min="1" /> of <span id="pageCountSpan">0</span>
-      </span>
-      <button class="icon-btn" id="btnNextPage" title="Next Page">▶</button>
+    <!-- Center: Interactive Canvas Editing Dock -->
+    <div class="studio-tools-dock" id="modeToolbar">
+      <button class="tool-btn mode-btn" data-mode="text" title="Add Bengali or English Text">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+        <span>Text (EN/বাং)</span>
+      </button>
+
+      <button class="tool-btn mode-btn" data-mode="pencil" title="Freehand Pencil &amp; Highlighter">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>
+        <span>Pencil</span>
+      </button>
+
+      <button class="tool-btn mode-btn" data-mode="markup" title="Resizable Markup Shapes: Rectangle, Square, Circle, Arrow, Parallel Lines">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="3" width="10" height="10" rx="1.5"/><circle cx="16.5" cy="16.5" r="4.5"/></svg>
+        <span>Shapes</span>
+      </button>
+
+      <button class="tool-btn mode-btn" data-mode="symbol" title="Resizable Color Symbols &amp; Stamps">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <span>Symbols</span>
+      </button>
+
+      <button class="tool-btn" id="btnOpenSign" title="Insert Signature Image or Draw Signature">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M2 17c2-3 4-6 6-3s3 5 5 2 3-4 5-1 4 2 4 2"/><line x1="2" y1="21" x2="22" y2="21"/></svg>
+        <span>Sign</span>
+      </button>
+
+      <button class="tool-btn mode-btn" data-mode="eraser" title="Eraser — Click or drag over ANY edit to erase">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21.6 7.4c.8.8.8 2 0 2.8L12 20"/></svg>
+        <span>Eraser</span>
+      </button>
+
+      <button class="tool-btn mode-btn" data-mode="crop" title="Crop Current PDF Page">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M6.13 1L6 16a2 2 0 0 0 2 2h15"/><path d="M1 6.13L16 6a2 2 0 0 1 2 2v15"/></svg>
+        <span>Crop</span>
+      </button>
 
       <span class="v-sep"></span>
 
-      <button class="icon-btn" id="btnZoomOut" title="Zoom Out">−</button>
-      <span id="zoomPercentSpan" class="zoom-label">100%</span>
-      <button class="icon-btn" id="btnZoomIn" title="Zoom In">+</button>
-      <button class="icon-btn" id="btnZoomFit" title="Reset Zoom to Default">100% Zoom</button>
+      <button class="tool-btn icon-only-tool" id="btnRotateLeft" title="Rotate Page 90° Counter-Clockwise">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+      </button>
+
+      <button class="tool-btn icon-only-tool" id="btnRotateRight" title="Rotate Page 90° Clockwise">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+      </button>
     </div>
 
+    <!-- Right: Page Navigator, Zoom & History Pods -->
     <div class="subbar-right">
-      <button class="icon-btn" id="btnUndoPage" title="Undo last action (including edits, erase &amp; rotation)">↶ Undo</button>
-      <button class="icon-btn" id="btnResetDoc" title="Reset document &amp; rotations back to original opened PDF">↺ Reset Doc</button>
-      <button class="icon-btn danger-text" id="btnClearPage" title="Erase all edits on current page">✕ Clear Page</button>
+      <div class="subbar-center">
+        <button class="icon-btn compact-icon" id="btnPrevPage" title="Previous Page">◀</button>
+        <span class="page-indicator">
+          <input type="number" id="pageNumberInput" value="1" min="1" aria-label="Current Page" />
+          <span>/</span>
+          <span id="pageCountSpan">0</span>
+        </span>
+        <button class="icon-btn compact-icon" id="btnNextPage" title="Next Page">▶</button>
+
+        <span class="v-sep"></span>
+
+        <button class="icon-btn compact-icon" id="btnZoomOut" title="Zoom Out">−</button>
+        <span id="zoomPercentSpan" class="zoom-label">100%</span>
+        <button class="icon-btn compact-icon" id="btnZoomIn" title="Zoom In">+</button>
+        <button class="icon-btn compact-icon" id="btnZoomFit" title="Reset Zoom to Default">Fit</button>
+      </div>
+
+      <div class="history-pod">
+        <button class="icon-btn" id="btnUndoPage" title="Undo last action (including edits, erase &amp; rotation)">↶ Undo</button>
+        <button class="icon-btn" id="btnResetDoc" title="Reset document &amp; rotations back to original opened PDF">↺ Reset</button>
+        <button class="icon-btn danger-text" id="btnClearPage" title="Erase all edits on current page">✕ Clear</button>
+      </div>
     </div>
   </div>
 
@@ -207,7 +238,7 @@
         <div class="hero-feature-pills">
           <span class="hero-pill">✦ EN &amp; বাংলা Vector Text</span>
           <span class="hero-pill">✦ 100+ PDF Drag Merge</span>
-          <span class="hero-pill">✦ Exact Table PDF → Word</span>
+          <span class="hero-pill">✦ Smart PDF → Word &amp; Excel</span>
           <span class="hero-pill">✦ 360° Rotate &amp; HD Sign</span>
         </div>
         <div class="welcome-actions">
@@ -218,6 +249,7 @@
           <button class="cta-btn secondary" id="btnWelcomeSample">Fresh Blank A4</button>
           <button class="cta-btn secondary" id="btnWelcomeMerge">Merge 100+ PDFs</button>
           <button class="cta-btn secondary" id="btnWelcomeImg">JPG / PNG to PDF</button>
+          <button class="cta-btn secondary excel-hero-btn" id="btnWelcomeExcel">PDF → Excel (.xlsx)</button>
         </div>
       </div>
 
@@ -569,6 +601,56 @@
       <div class="modal-footer">
         <button class="cta-btn secondary" data-close="signModal">Cancel</button>
         <button class="cta-btn primary" id="btnInsertSignature">Place Signature on Page</button>
+      </div>
+    </div>
+  </div>
+
+    <!-- 5. SMART DOCUMENT-WISE PDF TO EXCEL (.XLSX) MODAL -->
+  <div class="modal-backdrop hidden" id="pdfToExcelModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Smart PDF to Excel (.xlsx) Converter</h3>
+        <button class="close-btn" data-close="pdfToExcelModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Intelligently reconstructs PDF tables, column alignments, financial amounts, titles, key-value forms, and বাংলা/English typography into a formatted Excel workbook.</p>
+
+        <div class="excel-source-box" id="excelActiveDocNotice">
+          <div class="excel-source-title">Active PDF Source</div>
+          <div class="excel-source-name" id="excelSourceFileLabel">No PDF currently open — select a PDF file below</div>
+        </div>
+
+        <label class="upload-zone" for="excelExternalPdfInput" style="padding:14px; margin-top:10px;">
+          <span id="excelUploadPrompt">+ Or Select Any PDF File from Storage to Convert</span>
+          <input type="file" id="excelExternalPdfInput" accept="application/pdf" hidden />
+        </label>
+
+        <div style="margin-top:14px;">
+          <label class="field-label">Worksheet Structure Strategy</label>
+          <select id="excelSheetMode" class="form-select">
+            <option value="wise-auto" selected>Wise Auto-Detect (Master Combined Table + Exact Page Sheets)</option>
+            <option value="per-page">Exact Document Page-by-Page (One Worksheet per Page)</option>
+            <option value="single-sheet">Single Continuous Worksheet (All Pages Stacked)</option>
+          </select>
+        </div>
+
+        <div style="margin-top:12px; display:flex; flex-direction:column; gap:8px;">
+          <label class="checkbox-row">
+            <input type="checkbox" id="excelSmartNumbers" checked />
+            <span>Smart Numbers &amp; Currencies (Summable amounts, <code>Tk/৳/$</code> formats &amp; leading-zero ID protection)</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="excelVisualStyle" checked />
+            <span>Preserve Visual Design (Grid borders, merged titles, header shading &amp; auto column widths)</span>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="cta-btn secondary" data-close="pdfToExcelModal">Cancel</button>
+        <button class="cta-btn primary excel-cta-btn" id="btnConfirmPdfToExcel">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" style="margin-right:6px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Export to Excel (.xlsx)
+        </button>
       </div>
     </div>
   </div>
