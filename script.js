@@ -20,12 +20,85 @@
       off, or drag/resize/edit placed items directly anytime).
    ========================================================================== */
 
-if (window.pdfjsLib) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc =
-    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+function configurePdfJsWorker() {
+  if (!window.pdfjsLib) return;
+  if (pdfjsLib.GlobalWorkerOptions.workerSrc) return;
+  try {
+    // Blob worker wrapper avoids cross-origin Worker SecurityError on local file:// protocol while keeping full Web Worker speed on https://
+    if (window.location && window.location.protocol === 'file:') {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_CDN;
+    } else {
+      const workerBlob = new Blob([`importScripts("${PDFJS_WORKER_CDN}");`], {
+        type: 'application/javascript'
+      });
+      pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(workerBlob);
+    }
+  } catch (_) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_CDN;
+  }
+}
+configurePdfJsWorker();
+
+// Safe dynamic script loader if a CDN failed on initial page load
+function loadExternalScriptOnce(url) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = url;
+    s.onload = () => resolve(true);
+    s.onerror = () => reject(new Error('Failed to load ' + url));
+    document.head.appendChild(s);
+  });
 }
 
-const { PDFDocument, StandardFonts, rgb, degrees, LineCapStyle } = window.PDFLib;
+// Safe bindings for PDFLib so script.js NEVER crashes at startup even if CDN is delayed
+let PDFDocument = window.PDFLib ? window.PDFLib.PDFDocument : null;
+let StandardFonts = window.PDFLib ? window.PDFLib.StandardFonts : null;
+let rgb = window.PDFLib ? window.PDFLib.rgb : null;
+let degrees = window.PDFLib ? window.PDFLib.degrees : null;
+let LineCapStyle = window.PDFLib ? window.PDFLib.LineCapStyle : null;
+
+function syncPdfLibBindings() {
+  if (window.PDFLib) {
+    PDFDocument = window.PDFLib.PDFDocument;
+    StandardFonts = window.PDFLib.StandardFonts;
+    rgb = window.PDFLib.rgb;
+    degrees = window.PDFLib.degrees;
+    LineCapStyle = window.PDFLib.LineCapStyle;
+    return true;
+  }
+  return false;
+}
+
+async function ensureCorePdfEnginesReady() {
+  if (!window.pdfjsLib) {
+    try {
+      await loadExternalScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+    } catch (_) {
+      await loadExternalScriptOnce('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');
+    }
+  }
+  configurePdfJsWorker();
+
+  if (!syncPdfLibBindings()) {
+    const fallbacks = [
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js',
+      'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js',
+      'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js'
+    ];
+    for (const url of fallbacks) {
+      try {
+        await loadExternalScriptOnce(url);
+        if (syncPdfLibBindings()) break;
+      } catch (_) {}
+    }
+  }
+
+  if (!window.pdfjsLib || !PDFDocument) {
+    throw new Error('PDF engine libraries could not load. Please check your internet connection.');
+  }
+}
 
 /* ==================== APPLICATION STATE ==================== */
 const state = {
@@ -235,6 +308,7 @@ document.getElementById('btnCloseFile').addEventListener('click', () => {
 async function loadPdfFromBytes(uint8Array, fileName = 'document.pdf', resetEdits = true) {
   try {
     setLoading(true, 'Loading PDF document...');
+    await ensureCorePdfEnginesReady();
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.catch(() => {});
     }
@@ -246,8 +320,16 @@ async function loadPdfFromBytes(uint8Array, fileName = 'document.pdf', resetEdit
       try { await state.pdfJsDoc.destroy(); } catch (_) {}
     }
 
-    const loadingTask = pdfjsLib.getDocument({ data: pdfJsCopy });
-    state.pdfJsDoc = await loadingTask.promise;
+    let loadingTask;
+    try {
+      loadingTask = pdfjsLib.getDocument({ data: pdfJsCopy });
+      state.pdfJsDoc = await loadingTask.promise;
+    } catch (workerErr) {
+      // Fallback to direct CDN worker / disableWorker if browser blocked Blob worker
+      pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_CDN;
+      loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(uint8Array), disableWorker: true });
+      state.pdfJsDoc = await loadingTask.promise;
+    }
     state.totalPages = state.pdfJsDoc.numPages;
     state.fileName = fileName;
 
@@ -651,6 +733,7 @@ els.sidebarAddPdfInput.addEventListener('change', async (e) => {
   if (files.length === 0) return;
   try {
     setLoading(true, `Merging ${files.length} PDF(s) into workspace...`);
+    await ensureCorePdfEnginesReady();
     const outDoc = await PDFDocument.create();
 
     if (state.pdfBytes) {
@@ -2589,6 +2672,7 @@ document.getElementById('organizeAddPdfInput').addEventListener('change', async 
 
   try {
     setLoading(true, `Loading ${files.length} PDF(s) from storage...`);
+    await ensureCorePdfEnginesReady();
     for (const f of files) {
       const buf = await f.arrayBuffer();
       const bytes = new Uint8Array(buf);
@@ -2988,6 +3072,7 @@ async function performMerge(openInEditor = true) {
 
   try {
     setLoading(true, 'Merging PDFs (supports 100+ files & pages)...');
+    await ensureCorePdfEnginesReady();
     const mergedPdf = await PDFDocument.create();
 
     if (includeCurrent) {
@@ -3132,6 +3217,7 @@ async function convertImagesToPdf(openInEditor = true) {
 
   try {
     setLoading(true, 'Converting images to PDF...');
+    await ensureCorePdfEnginesReady();
     const pdfDoc = await PDFDocument.create();
     const sizeOpt = document.getElementById('imgPageSize').value;
     const margin = Number(document.getElementById('imgPageMargin').value) || 0;
@@ -3573,985 +3659,6 @@ document.getElementById('btnPdfToWord').addEventListener('click', async () => {
 
 
 /* ==================== WISE DOCUMENT-AWARE PDF TO EXCEL (.XLSX) ENGINE ==================== */
-let externalExcelPdfFile = null; // Optional external { name, bytes } chosen inside the Excel modal
-
-function refreshPdfToExcelModalState() {
-  const labelEl = document.getElementById('excelSourceFileLabel');
-  const promptEl = document.getElementById('excelUploadPrompt');
-  if (!labelEl) return;
-
-  if (externalExcelPdfFile) {
-    labelEl.textContent = `Selected File: ${externalExcelPdfFile.name} (${externalExcelPdfFile.pageCount || '?'} pages)`;
-    if (promptEl) promptEl.textContent = '✓ Custom PDF Selected (Click to choose a different PDF)';
-  } else if (state.pdfBytes) {
-    labelEl.textContent = `Active Workspace PDF: ${state.fileName} (${state.totalPages} pages — includes live edits)`;
-    if (promptEl) promptEl.textContent = '+ Or Select Another PDF File from Storage';
-  } else {
-    labelEl.textContent = 'No PDF currently open — please choose a PDF file below';
-    if (promptEl) promptEl.textContent = '+ Click to Select a PDF File from Storage';
-  }
-}
-
-document.getElementById('btnOpenPdfToExcel').addEventListener('click', () => {
-  externalExcelPdfFile = null;
-  const inp = document.getElementById('excelExternalPdfInput');
-  if (inp) inp.value = '';
-  refreshPdfToExcelModalState();
-  openModal('pdfToExcelModal');
-});
-
-document.getElementById('btnWelcomeExcel')?.addEventListener('click', () => {
-  externalExcelPdfFile = null;
-  const inp = document.getElementById('excelExternalPdfInput');
-  if (inp) inp.value = '';
-  refreshPdfToExcelModalState();
-  openModal('pdfToExcelModal');
-});
-
-document.getElementById('excelExternalPdfInput').addEventListener('change', async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  try {
-    const buf = await file.arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    let pageCount = 1;
-    try {
-      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-      pageCount = doc.getPageCount();
-    } catch (_) {}
-    externalExcelPdfFile = { name: file.name, bytes, pageCount };
-    refreshPdfToExcelModalState();
-  } catch (err) {
-    showToast('Failed to read PDF: ' + err.message);
-  }
-});
-
-/**
- * Parses cell text wisely into typed Excel value + number format + natural horizontal alignment:
- * - Protects leading-zero IDs/Account/Phone numbers (`01711...`, `00358001`) strictly as Text (`@`)
- * - Converts international (`32,099.00`) & South Asian Lakh/Crore (`12,50,000.00`) numbers to real summable Numbers
- * - Converts `Tk`, `BDT`, `৳`, `$`, `€`, `£` currency strings into summable Numbers with custom currency `numFmt`
- * - Converts accounting negatives `(1,250.00)` and percentages `14.5%`
- */
-function parseSmartExcelValue(rawText, enableSmartNumbers = true) {
-  const text = (rawText || '').trim();
-  if (!text || !enableSmartNumbers) {
-    return { value: text, numFmt: null, isNumeric: false };
-  }
-
-  // 1. Protect multi-digit leading-zero identifiers (NID, account no, phone, voucher code like 00358001)
-  if (/^0\d+$/.test(text)) {
-    return { value: text, numFmt: '@', isNumeric: false };
-  }
-
-  // 2. Percentages (e.g., 15%, 12.50%)
-  const pctMatch = text.match(/^([+-]?\d+(?:\.\d+)?)\s*%$/);
-  if (pctMatch) {
-    const num = parseFloat(pctMatch[1]) / 100;
-    const hasDec = pctMatch[1].includes('.');
-    return { value: num, numFmt: hasDec ? '0.00%' : '0%', isNumeric: true };
-  }
-
-  // 3. Currency-prefixed or suffixed amounts (Tk32,099.00, Tk. 500, BDT 1,25,000.00, ৳ 2,500, $99.95)
-  const currMatch = text.match(
-    /^(?:(Tk\.?|BDT|৳|\$|€|£)\s*)?(\(?[+-]?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?\)?)(?:\s*(Tk\.?|BDT|৳|\$|€|£))?$/i
-  );
-  if (currMatch && currMatch[2]) {
-    const symRaw = (currMatch[1] || currMatch[3] || '').trim();
-    let numStr = currMatch[2].trim();
-    let isParenNeg = false;
-    if (numStr.startsWith('(') && numStr.endsWith(')')) {
-      isParenNeg = true;
-      numStr = numStr.slice(1, -1);
-    }
-
-    // Double check leading zero without decimal when no currency symbol (already handled above, but guard `00`)
-    const cleanDigits = numStr.replace(/,/g, '');
-    if (/^0\d+$/.test(cleanDigits)) {
-      return { value: text, numFmt: '@', isNumeric: false };
-    }
-
-    const parsed = parseFloat(cleanDigits);
-    if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
-      const finalVal = isParenNeg ? -Math.abs(parsed) : parsed;
-      const decPart = cleanDigits.includes('.') ? cleanDigits.split('.')[1] : '';
-      const hasCommas = numStr.includes(',');
-      const decZeros = decPart.length > 0 ? '.' + '0'.repeat(Math.min(4, decPart.length)) : '';
-
-      let baseFmt = hasCommas || Math.abs(finalVal) >= 1000 ? `#,##0${decZeros}` : `0${decZeros}`;
-      if (symRaw) {
-        if (/^\$$/.test(symRaw)) {
-          baseFmt = `$#,##0${decZeros || '.00'}`;
-        } else if (/^৳$/.test(symRaw)) {
-          baseFmt = `"৳"#,##0${decZeros}`;
-        } else if (/^tk/i.test(symRaw)) {
-          baseFmt = `"Tk"#,##0${decZeros}`;
-        } else {
-          baseFmt = `"${symRaw.replace(/"/g, '')} "#,##0${decZeros}`;
-        }
-      }
-      if (isParenNeg) {
-        baseFmt = `${baseFmt};(${baseFmt})`;
-      }
-      return { value: finalVal, numFmt: baseFmt, isNumeric: true };
-    }
-  }
-
-  return { value: text, numFmt: null, isNumeric: false };
-}
-
-/**
- * Inspects PDF.js vector drawing operators on a page to detect horizontal/vertical table rules & cell boxes
- * so we know with certainty which rows sit inside drawn PDF table borders/grids!
- */
-async function extractPdfPageVectorGridHints(page, vp) {
-  const horizY = [];
-  const vertX = [];
-  try {
-    const opList = await page.getOperatorList();
-    const OPS = pdfjsLib.OPS;
-    let ctm = vp.transform.slice();
-    const ctmStack = [];
-
-    const txPt = (x, y) => [
-      ctm[0] * x + ctm[2] * y + ctm[4],
-      ctm[1] * x + ctm[3] * y + ctm[5]
-    ];
-
-    for (let i = 0; i < opList.fnArray.length; i++) {
-      const fn = opList.fnArray[i];
-      const args = opList.argsArray[i];
-      if (fn === OPS.save) {
-        ctmStack.push(ctm.slice());
-      } else if (fn === OPS.restore) {
-        if (ctmStack.length > 0) ctm = ctmStack.pop();
-      } else if (fn === OPS.transform && args && args.length === 6) {
-        const m = args;
-        ctm = [
-          ctm[0] * m[0] + ctm[2] * m[1],
-          ctm[1] * m[0] + ctm[3] * m[1],
-          ctm[0] * m[2] + ctm[2] * m[3],
-          ctm[1] * m[2] + ctm[3] * m[3],
-          ctm[0] * m[4] + ctm[2] * m[5] + ctm[4],
-          ctm[1] * m[4] + ctm[3] * m[5] + ctm[5]
-        ];
-      } else if (fn === OPS.constructPath && args && args.length >= 2) {
-        const subOps = args[0];
-        const coords = args[1];
-        let pIdx = 0;
-        let curX = 0;
-        let curY = 0;
-        for (let s = 0; s < subOps.length; s++) {
-          const sop = subOps[s];
-          if (sop === OPS.moveTo) {
-            curX = coords[pIdx++];
-            curY = coords[pIdx++];
-          } else if (sop === OPS.lineTo) {
-            const nx = coords[pIdx++];
-            const ny = coords[pIdx++];
-            const [x1, y1] = txPt(curX, curY);
-            const [x2, y2] = txPt(nx, ny);
-            if (Math.abs(y1 - y2) < 2.5 && Math.abs(x2 - x1) > 18) {
-              horizY.push((y1 + y2) / 2);
-            } else if (Math.abs(x1 - x2) < 2.5 && Math.abs(y2 - y1) > 12) {
-              vertX.push((x1 + x2) / 2);
-            }
-            curX = nx;
-            curY = ny;
-          } else if (sop === OPS.rectangle) {
-            const rx = coords[pIdx++];
-            const ry = coords[pIdx++];
-            const rw = coords[pIdx++];
-            const rh = coords[pIdx++];
-            const [x1, y1] = txPt(rx, ry);
-            const [x2, y2] = txPt(rx + rw, ry + rh);
-            if (Math.abs(x2 - x1) > 14 && Math.abs(y2 - y1) > 10) {
-              horizY.push(y1, y2);
-              vertX.push(x1, x2);
-            }
-          } else if (sop === OPS.curveTo) {
-            pIdx += 6;
-          } else if (sop === OPS.curveTo2 || sop === OPS.curveTo3) {
-            pIdx += 4;
-          }
-        }
-      }
-    }
-  } catch (_) {}
-
-  return { horizY, vertX, hasGridLines: horizY.length >= 3 && vertX.length >= 2 };
-}
-
-/**
- * Analyzes a single PDF page into structured rows, master column slots, table flags, and image fallback.
- */
-async function analyzePdfPageForExcel(page, pageNum, includeWorkspaceEdits = false) {
-  const vp = page.getViewport({ scale: 1.0 });
-  const pageW = vp.width || 595.28;
-  const pageH = vp.height || 841.89;
-
-  const [textContent, vectorHints] = await Promise.all([
-    page.getTextContent(),
-    extractPdfPageVectorGridHints(page, vp)
-  ]);
-
-  const rawItems = [];
-  for (const item of textContent.items) {
-    if (!item.str || !item.str.trim()) continue;
-    const tx = pdfjsLib.Util.transform(vp.transform, item.transform);
-    const x = tx[4];
-    const y = tx[5];
-    const fontSize = Math.max(7.5, Math.hypot(tx[0], tx[1]) || 10.5);
-    const w = item.width
-      ? Math.abs(item.width * (vp.scale || 1))
-      : item.str.trim().length * fontSize * 0.52;
-    const isBold = /bold|black|heavy|semibold|demi/i.test(item.fontName || '');
-
-    rawItems.push({
-      str: item.str,
-      x: Math.max(0, x),
-      y: Math.max(0, y),
-      w: Math.max(3, w),
-      fontSize,
-      bold: isBold,
-      colorHex: 'FF0F172A'
-    });
-  }
-
-  // Merge live user-added Bengali/English text annotations from workspace if converting open document
-  if (includeWorkspaceEdits && state.pageEdits[pageNum]?.objects) {
-    const userTexts = state.pageEdits[pageNum].objects.filter(
-      (o) => o.type === 'text' && o.text && o.text.trim()
-    );
-    for (const uo of userTexts) {
-      const fSize = Math.max(8.5, Math.round(uo.fontSizeNorm * pageH * 0.78));
-      const cleanHex = 'FF' + (uo.color || '#000000').replace('#', '').toUpperCase().padStart(6, '0');
-      const lines = uo.text.replace(/\r\n/g, '\n').split('\n');
-      lines.forEach((ln, lIdx) => {
-        if (!ln.trim()) return;
-        rawItems.push({
-          str: ln,
-          x: uo.xNorm * pageW,
-          y: uo.yNorm * pageH + (lIdx + 0.85) * fSize * 1.25,
-          w: ln.trim().length * fSize * 0.54,
-          fontSize: fSize,
-          bold: !!uo.bold,
-          colorHex: cleanHex
-        });
-      });
-    }
-  }
-
-  // Scanned / pure image page fallback
-  if (rawItems.length === 0) {
-    const snapVp = page.getViewport({ scale: 1.6 });
-    const c = document.createElement('canvas');
-    c.width = Math.round(snapVp.width);
-    c.height = Math.round(snapVp.height);
-    await page.render({ canvasContext: c.getContext('2d'), viewport: snapVp }).promise;
-    return {
-      pageNum,
-      pageW,
-      pageH,
-      isScannedImage: true,
-      snapshotDataUrl: c.toDataURL('image/png'),
-      snapW: c.width,
-      snapH: c.height,
-      rows: [],
-      slots: []
-    };
-  }
-
-  // 1. Cluster raw text spans into horizontal visual rows
-  rawItems.sort((a, b) => a.y - b.y || a.x - b.x);
-  const rows = [];
-  for (const it of rawItems) {
-    let bestRow = null;
-    let bestDy = Infinity;
-    for (const r of rows) {
-      const tol = Math.max(4.2, Math.min(r.maxFont, it.fontSize) * 0.5);
-      const dy = Math.abs(r.avgY - it.y);
-      if (dy <= tol && dy < bestDy) {
-        bestDy = dy;
-        bestRow = r;
-      }
-    }
-    if (!bestRow) {
-      rows.push({
-        avgY: it.y,
-        y: it.y,
-        maxFont: it.fontSize,
-        items: [it]
-      });
-    } else {
-      const n = bestRow.items.length;
-      bestRow.avgY = (bestRow.avgY * n + it.y) / (n + 1);
-      bestRow.y = bestRow.avgY;
-      if (it.fontSize > bestRow.maxFont) bestRow.maxFont = it.fontSize;
-      bestRow.items.push(it);
-    }
-  }
-  rows.sort((a, b) => a.y - b.y);
-
-  // 2. Merge adjacent word spans within the same visual cell, keeping distinct columns & boxed digits separate!
-  rows.forEach((row) => {
-    row.items.sort((a, b) => a.x - b.x);
-    const segments = [];
-    for (const it of row.items) {
-      const last = segments[segments.length - 1];
-      if (last) {
-        const gap = it.x - (last.x + last.w);
-        // Check if there is a vertical vector line drawn right between `last` and `it`!
-        const hasVectorDividerBetween = vectorHints.vertX.some(
-          (vx) => vx > last.x + last.w - 2 && vx < it.x + 2
-        );
-        const isSeparateDigitBox =
-          /^\d$/.test(last.text.trim()) &&
-          /^\d$/.test(it.str.trim()) &&
-          gap > Math.max(5.5, row.maxFont * 0.6);
-        const colGapThreshold = Math.max(12.5, row.maxFont * 1.18);
-
-        if (!hasVectorDividerBetween && !isSeparateDigitBox && gap < colGapThreshold) {
-          const needsSpace =
-            gap > 1.3 && !last.text.endsWith(' ') && !it.str.startsWith(' ');
-          last.text += (needsSpace ? ' ' : '') + it.str;
-          last.w = Math.max(last.w, it.x + it.w - last.x);
-          last.bold = last.bold || it.bold;
-          last.fontSize = Math.max(last.fontSize, it.fontSize);
-          continue;
-        }
-      }
-      segments.push({
-        x: it.x,
-        w: it.w,
-        text: it.str.trim(),
-        fontSize: it.fontSize,
-        bold: it.bold,
-        colorHex: it.colorHex || 'FF0F172A'
-      });
-    }
-    row.segments = segments.filter((s) => s.text.length > 0);
-  });
-
-  const validRows = rows.filter((r) => r.segments.length > 0);
-
-  // 3. Build Harmonized Master Column Grid across the page (handling left, center & right-aligned numbers!)
-  const multiRows = validRows.filter((r) => r.segments.length >= 2);
-  const maxSegCount = multiRows.reduce((m, r) => Math.max(m, r.segments.length), 1);
-  const slots = [];
-
-  if (multiRows.length === 0) {
-    slots.push({ minX: 36, maxX: pageW - 36, center: pageW / 2, maxChars: 42 });
-  } else {
-    // Anchor finest multi-column tables first
-    const orderedMulti = multiRows.slice().sort((a, b) => b.segments.length - a.segments.length);
-    for (const r of orderedMulti) {
-      const usedInRow = new Set();
-      const isDenseRow = r.segments.length >= Math.max(2, Math.round(maxSegCount * 0.72));
-
-      for (const seg of r.segments) {
-        const sx1 = seg.x;
-        const sx2 = seg.x + seg.w;
-        let bestIdx = -1;
-        let bestScore = -1e9;
-
-        for (let idx = 0; idx < slots.length; idx++) {
-          if (usedInRow.has(idx)) continue;
-          const sl = slots[idx];
-          const overlap = Math.max(0, Math.min(sx2, sl.maxX) - Math.max(sx1, sl.minX));
-          const minW = Math.max(1, Math.min(seg.w, sl.maxX - sl.minX));
-          const overlapRatio = overlap / minW;
-          const leftDiff = Math.abs(sx1 - sl.minX);
-          const rightDiff = Math.abs(sx2 - sl.maxX);
-
-          if (overlapRatio >= 0.32 || leftDiff <= 20 || rightDiff <= 20) {
-            const score = overlapRatio * 100 - Math.min(leftDiff, rightDiff);
-            if (score > bestScore) {
-              bestScore = score;
-              bestIdx = idx;
-            }
-          }
-        }
-
-        if (bestIdx >= 0) {
-          usedInRow.add(bestIdx);
-          const sl = slots[bestIdx];
-          if (isDenseRow || seg.w <= (sl.maxX - sl.minX) * 1.45) {
-            sl.minX = Math.min(sl.minX, sx1);
-            sl.maxX = Math.max(sl.maxX, sx2);
-            sl.center = (sl.minX + sl.maxX) / 2;
-            sl.maxChars = Math.max(sl.maxChars, seg.text.length);
-          }
-        } else if (slots.length < 20) {
-          slots.push({
-            minX: sx1,
-            maxX: sx2,
-            center: (sx1 + sx2) / 2,
-            maxChars: seg.text.length
-          });
-          usedInRow.add(slots.length - 1);
-        }
-      }
-    }
-    slots.sort((a, b) => a.minX - b.minX);
-  }
-
-  // 4. Classify Table Blocks, Header Rows & Summary Rows
-  for (let i = 0; i < validRows.length; i++) {
-    const r = validRows[i];
-    const prev = validRows[i - 1];
-    const next = validRows[i + 1];
-    const nearPrev = prev && r.y - prev.y < Math.max(42, r.maxFont * 3.4);
-    const nearNext = next && next.y - r.y < Math.max(42, r.maxFont * 3.4);
-
-    const nearVectorRule = vectorHints.horizY.some((hy) => Math.abs(hy - r.y) < 18);
-
-    r.isTableMember =
-      (r.segments.length >= 2 &&
-        ((prev && prev.segments.length >= 2 && nearPrev) ||
-          (next && next.segments.length >= 2 && nearNext) ||
-          nearVectorRule)) ||
-      (r.segments.length >= 3);
-
-    const joinedUpper = r.segments.map((s) => s.text).join(' ');
-    r.isSummaryRow =
-      /\b(TOTAL|SUB\s*TOTAL|SUBTOTAL|GRAND\s*TOTAL|BALANCE\s*DUE|NET\s*AMOUNT|NET\s*PAYABLE|AMOUNT\s*DUE)\b/i.test(
-        joinedUpper
-      ) || /(মোট|সর্বমোট|বকেয়া)/.test(joinedUpper);
-  }
-
-  // Mark the first row of each contiguous table block as Table Header if non-summary & mostly non-numeric labels
-  for (let i = 0; i < validRows.length; i++) {
-    const r = validRows[i];
-    const prev = validRows[i - 1];
-    if (r.isTableMember && (!prev || !prev.isTableMember) && !r.isSummaryRow) {
-      const numericCount = r.segments.filter((s) => /^[\d,.\s৳$%+-]+$/.test(s.text)).length;
-      if (r.segments.some((s) => s.bold) || numericCount <= Math.floor(r.segments.length / 2)) {
-        r.isTableHeader = true;
-      }
-    }
-  }
-
-  return {
-    pageNum,
-    pageW,
-    pageH,
-    isScannedImage: false,
-    rows: validRows,
-    slots
-  };
-}
-
-function safeMergeExcelCells(sheet, mergedSet, r1, c1, r2, c2) {
-  if (r2 < r1 || c2 < c1) return false;
-  if (r1 === r2 && c1 === c2) return false;
-  for (let r = r1; r <= r2; r++) {
-    for (let c = c1; c <= c2; c++) {
-      if (mergedSet.has(`${r},${c}`)) return false;
-    }
-  }
-  for (let r = r1; r <= r2; r++) {
-    for (let c = c1; c <= c2; c++) {
-      mergedSet.add(`${r},${c}`);
-    }
-  }
-  sheet.mergeCells(r1, c1, r2, c2);
-  return true;
-}
-
-/**
- * Renders an analyzed page (or list of analyzed pages) onto an ExcelJS Worksheet with
- * wise column widths, merged banners, bordered tables, summable currencies, and Bengali/English typography.
- */
-async function populateExcelWorksheetFromAnalyses(
-  workbook,
-  sheet,
-  analyses,
-  options = { smartNumbers: true, visualStyle: true, addPageDividers: false }
-) {
-  const mergedSet = new Set();
-  let excelRowCursor = 1;
-
-  // Pick unified column slots (from the richest page in `analyses`)
-  let masterSlots = [{ minX: 36, maxX: 559, center: 298, maxChars: 40 }];
-  let refPageW = 595.28;
-  for (const an of analyses) {
-    if (!an.isScannedImage && an.slots.length > masterSlots.length) {
-      masterSlots = an.slots.map((s) => ({ ...s }));
-      refPageW = an.pageW;
-    } else if (!an.isScannedImage && an.slots.length === masterSlots.length && an.rows.length > 0) {
-      masterSlots = an.slots.map((s) => ({ ...s }));
-      refPageW = an.pageW;
-    }
-  }
-
-  const numCols = Math.max(1, masterSlots.length);
-  const colCharTracker = Array.from({ length: numCols }, (_, i) =>
-    Math.max(4, Math.min(45, masterSlots[i]?.maxChars || 10))
-  );
-
-  const thinBorder = {
-    top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-    left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-    bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-    right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
-  };
-
-  const headerBorder = {
-    top: { style: 'thin', color: { argb: 'FF94A3B8' } },
-    left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-    bottom: { style: 'medium', color: { argb: 'FF6366F1' } },
-    right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
-  };
-
-  const summaryBorder = {
-    top: { style: 'medium', color: { argb: 'FF475569' } },
-    left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-    bottom: { style: 'double', color: { argb: 'FF1E293B' } },
-    right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
-  };
-
-  for (let aIdx = 0; aIdx < analyses.length; aIdx++) {
-    const an = analyses[aIdx];
-
-    if (options.addPageDividers && analyses.length > 1) {
-      if (excelRowCursor > 1) excelRowCursor++;
-      const divRow = sheet.getRow(excelRowCursor);
-      const cell = divRow.getCell(1);
-      cell.value = `— Page ${an.pageNum} —`;
-      cell.font = { name: 'Nirmala UI', size: 10, bold: true, color: { argb: 'FF4F46E5' } };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } };
-      cell.alignment = { horizontal: 'center', vertical: 'middle' };
-      safeMergeExcelCells(sheet, mergedSet, excelRowCursor, 1, excelRowCursor, numCols);
-      divRow.height = 20;
-      excelRowCursor++;
-    }
-
-    // Scanned / Image-Only Page -> Embed crisp page image directly into worksheet!
-    if (an.isScannedImage && an.snapshotDataUrl) {
-      const imgId = workbook.addImage({
-        base64: an.snapshotDataUrl,
-        extension: 'png'
-      });
-      sheet.addImage(imgId, {
-        tl: { col: 0, row: excelRowCursor - 1 },
-        ext: { width: Math.round(an.pageW * 1.05), height: Math.round(an.pageH * 1.05) }
-      });
-      excelRowCursor += Math.max(28, Math.round(an.pageH / 20));
-      continue;
-    }
-
-    let prevPdfY = null;
-    let zebraCounter = 0;
-
-    for (let rIdx = 0; rIdx < an.rows.length; rIdx++) {
-      const row = an.rows[rIdx];
-
-      // Insert 1 breathing spacer row when PDF has a clear vertical section break (> 2.45x font height)
-      if (
-        prevPdfY !== null &&
-        !row.isTableMember &&
-        row.y - prevPdfY > Math.max(28, row.maxFont * 2.45)
-      ) {
-        excelRowCursor++;
-        zebraCounter = 0;
-      }
-      if (!row.isTableMember) {
-        zebraCounter = 0;
-      } else if (!row.isTableHeader) {
-        zebraCounter++;
-      }
-
-      const exRow = sheet.getRow(excelRowCursor);
-      const excelFontSize = Math.max(9, Math.min(20, Math.round(row.maxFont * 0.96)));
-      exRow.height = Math.max(19, Math.round(excelFontSize * 1.75));
-
-      if (row.segments.length === 1 && numCols >= 1) {
-        const seg = row.segments[0];
-        const segCenter = seg.x + seg.w / 2;
-        const isCenteredOnPage = Math.abs(segCenter - an.pageW / 2) < an.pageW * 0.14;
-        const isRightOnPage = seg.x > an.pageW * 0.56;
-
-        // Check if this single segment belongs inside a specific narrow column of an active table
-        let targetStartCol = 1;
-        let targetEndCol = numCols;
-
-        if (row.isTableMember && seg.w < an.pageW * 0.42 && numCols > 1) {
-          let bestC = 0;
-          let bestDist = Infinity;
-          masterSlots.forEach((sl, cIdx) => {
-            const d = Math.abs(seg.x - sl.minX);
-            if (d < bestDist) {
-              bestDist = d;
-              bestC = cIdx;
-            }
-          });
-          targetStartCol = bestC + 1;
-          targetEndCol = targetStartCol;
-          for (let c2 = bestC + 1; c2 < numCols; c2++) {
-            if (seg.x + seg.w > masterSlots[c2].minX + 10) {
-              targetEndCol = c2 + 1;
-            } else {
-              break;
-            }
-          }
-        } else if (!isCenteredOnPage && seg.x > masterSlots[0].minX + 45 && numCols > 1) {
-          // Indented single-segment row -> start at its matching horizontal column
-          for (let cIdx = 0; cIdx < numCols; cIdx++) {
-            if (seg.x >= masterSlots[cIdx].minX - 18) {
-              targetStartCol = cIdx + 1;
-            }
-          }
-        }
-
-        const parsed = parseSmartExcelValue(seg.text, options.smartNumbers);
-        const cell = exRow.getCell(targetStartCol);
-        cell.value = parsed.value;
-        if (parsed.numFmt) cell.numFmt = parsed.numFmt;
-
-        const hAlign = parsed.isNumeric
-          ? 'right'
-          : isCenteredOnPage
-          ? 'center'
-          : isRightOnPage
-          ? 'right'
-          : 'left';
-
-        cell.font = {
-          name: 'Nirmala UI',
-          size: excelFontSize,
-          bold: !!(seg.bold || row.isSummaryRow || (isCenteredOnPage && excelFontSize >= 12)),
-          color: { argb: seg.colorHex || 'FF0F172A' }
-        };
-        cell.alignment = { horizontal: hAlign, vertical: 'middle', wrapText: true };
-
-        if (targetEndCol > targetStartCol) {
-          safeMergeExcelCells(
-            sheet,
-            mergedSet,
-            excelRowCursor,
-            targetStartCol,
-            excelRowCursor,
-            targetEndCol
-          );
-        } else {
-          colCharTracker[targetStartCol - 1] = Math.max(
-            colCharTracker[targetStartCol - 1],
-            Math.min(46, seg.text.length + 3)
-          );
-        }
-      } else {
-        // Multi-segment row: map segments monotonically left-to-right onto masterSlots!
-        const assignments = [];
-        let prevColZero = -1;
-
-        for (let sIdx = 0; sIdx < row.segments.length; sIdx++) {
-          const seg = row.segments[sIdx];
-          const sx1 = seg.x;
-          const sx2 = seg.x + seg.w;
-          const remaining = row.segments.length - 1 - sIdx;
-          const minAllowed = prevColZero + 1;
-          const maxAllowed = Math.max(minAllowed, numCols - 1 - remaining);
-
-          let bestC = Math.min(minAllowed, numCols - 1);
-          let bestScore = -1e9;
-
-          for (let c = minAllowed; c <= Math.min(maxAllowed, numCols - 1); c++) {
-            const sl = masterSlots[c];
-            const overlap = Math.max(0, Math.min(sx2, sl.maxX) - Math.max(sx1, sl.minX));
-            const leftD = Math.abs(sx1 - sl.minX);
-            const rightD = Math.abs(sx2 - sl.maxX);
-            const score = overlap * 3.2 - Math.min(leftD, rightD);
-            if (score > bestScore) {
-              bestScore = score;
-              bestC = c;
-            }
-          }
-
-          prevColZero = bestC;
-          assignments.push({ col1: bestC + 1, seg });
-        }
-
-        // Populate cells & smart-merge wide labels across unoccupied intermediate columns
-        for (let a = 0; a < assignments.length; a++) {
-          const { col1, seg } = assignments[a];
-          const nextAssignedCol1 =
-            a + 1 < assignments.length ? assignments[a + 1].col1 : numCols + 1;
-
-          let endCol1 = col1;
-          if (nextAssignedCol1 > col1 + 1) {
-            for (let candidate = col1 + 1; candidate < nextAssignedCol1; candidate++) {
-              const candSlot = masterSlots[candidate - 1];
-              if (candSlot && seg.x + seg.w > candSlot.minX + 6) {
-                endCol1 = candidate;
-              } else if (row.isSummaryRow && a === 0 && assignments.length === 2) {
-                // Merge summary label cleanly right up to the summary amount column
-                endCol1 = nextAssignedCol1 - 1;
-              }
-            }
-          }
-
-          const parsed = parseSmartExcelValue(seg.text, options.smartNumbers && !row.isTableHeader);
-          const cell = exRow.getCell(col1);
-          cell.value = parsed.value;
-          if (parsed.numFmt) cell.numFmt = parsed.numFmt;
-
-          const isSingleBoxChar = seg.text.length === 1 && numCols >= 8;
-          const hAlign = isSingleBoxChar
-            ? 'center'
-            : row.isTableHeader
-            ? parsed.isNumeric
-              ? 'right'
-              : 'center'
-            : parsed.isNumeric
-            ? 'right'
-            : row.isSummaryRow && a === 0
-            ? 'right'
-            : 'left';
-
-          cell.font = {
-            name: 'Nirmala UI',
-            size: Math.max(9, Math.min(18, Math.round(seg.fontSize * 0.96))),
-            bold: !!(seg.bold || row.isTableHeader || row.isSummaryRow),
-            color: {
-              argb: row.isTableHeader ? 'FF1E1B4B' : seg.colorHex || 'FF0F172A'
-            }
-          };
-
-          cell.alignment = {
-            horizontal: hAlign,
-            vertical: 'middle',
-            wrapText: true
-          };
-
-          if (endCol1 > col1) {
-            safeMergeExcelCells(sheet, mergedSet, excelRowCursor, col1, excelRowCursor, endCol1);
-          } else {
-            colCharTracker[col1 - 1] = Math.max(
-              colCharTracker[col1 - 1],
-              Math.min(48, seg.text.length + 3)
-            );
-          }
-
-          if (!options.visualStyle && !row.isTableMember && a > 0) {
-            // Subtle form underline when visual style is off is skipped
-          } else if (options.visualStyle && !row.isTableMember && assignments.length === 2 && a === 1) {
-            cell.border = {
-              bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } }
-            };
-          }
-        }
-
-        // Apply full table row borders & fills across all columns `1..numCols` when inside a table or summary row
-        if (options.visualStyle && (row.isTableMember || row.isSummaryRow)) {
-          for (let c = 1; c <= numCols; c++) {
-            const cCell = exRow.getCell(c);
-            if (row.isTableHeader) {
-              cCell.fill = {
-                type: 'pattern',
-                pattern: 'solid',
-                fgColor: { argb: 'FFEDE9FE' }
-              };
-              cCell.border = headerBorder;
-            } else if (row.isSummaryRow) {
-              cCell.fill = {
-                type: 'pattern',
-                pattern: 'solid',
-                fgColor: { argb: 'FFF1F5F9' }
-              };
-              cCell.border = summaryBorder;
-              if (!cCell.font) {
-                cCell.font = { name: 'Nirmala UI', size: excelFontSize, bold: true };
-              }
-            } else {
-              if (zebraCounter % 2 === 0) {
-                cCell.fill = {
-                  type: 'pattern',
-                  pattern: 'solid',
-                  fgColor: { argb: 'FFF8FAFC' }
-                };
-              }
-              cCell.border = thinBorder;
-            }
-          }
-        }
-      }
-
-      prevPdfY = row.y;
-      excelRowCursor++;
-    }
-  }
-
-  // Configure proportional & content-aware Excel column widths
-  for (let c = 0; c < numCols; c++) {
-    const sl = masterSlots[c];
-    const pdfSpanChars = sl ? Math.round(((sl.maxX - sl.minX) / Math.max(1, refPageW)) * 95) : 12;
-    const isDigitGrid = numCols >= 10 && colCharTracker[c] <= 5;
-    const finalWidth = isDigitGrid
-      ? 5.5
-      : Math.max(7, Math.min(48, Math.max(colCharTracker[c], pdfSpanChars)));
-    sheet.getColumn(c + 1).width = finalWidth;
-  }
-
-  sheet.views = [{ showGridLines: true }];
-  sheet.pageSetup = {
-    paperSize: 9, // A4
-    orientation: refPageW > 650 ? 'landscape' : 'portrait',
-    fitToPage: true,
-    fitToWidth: 1,
-    fitToHeight: 0
-  };
-}
-
-/**
- * Fallback zero-dependency SpreadsheetML XML generator in case ExcelJS CDN is unreachable.
- */
-function buildFallbackSpreadsheetXml(analyses, smartNumbers) {
-  let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<?mso-application progid="Excel.Sheet"?>\n<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">\n`;
-  xml += `<Styles><Style ss:ID="Default"><Font ss:FontName="Nirmala UI" ss:Size="10"/></Style><Style ss:ID="Bold"><Font ss:FontName="Nirmala UI" ss:Size="10" ss:Bold="1"/></Style></Styles>\n`;
-
-  analyses.forEach((an) => {
-    xml += `<Worksheet ss:Name="Page ${an.pageNum}"><Table>\n`;
-    an.rows.forEach((r) => {
-      xml += `<Row>`;
-      r.segments.forEach((seg) => {
-        const parsed = parseSmartExcelValue(seg.text, smartNumbers);
-        const type = parsed.isNumeric ? 'Number' : 'String';
-        const valStr = String(parsed.value)
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;');
-        const st = seg.bold || r.isTableHeader || r.isSummaryRow ? ' ss:StyleID="Bold"' : '';
-        xml += `<Cell${st}><Data ss:Type="${type}">${valStr}</Data></Cell>`;
-      });
-      xml += `</Row>\n`;
-    });
-    xml += `</Table></Worksheet>\n`;
-  });
-  xml += `</Workbook>`;
-  return new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8' });
-}
-
-document.getElementById('btnConfirmPdfToExcel').addEventListener('click', async () => {
-  const useExternal = !!externalExcelPdfFile;
-  if (!useExternal && !state.pdfBytes) {
-    showToast('Please open a PDF or select a PDF file from storage first.');
-    return;
-  }
-
-  const sheetMode = document.getElementById('excelSheetMode')?.value || 'wise-auto';
-  const smartNumbers = document.getElementById('excelSmartNumbers')?.checked !== false;
-  const visualStyle = document.getElementById('excelVisualStyle')?.checked !== false;
-
-  try {
-    setLoading(true, 'Wisely analyzing PDF structure, tables & numbers for Excel...');
-    let sourceBytes;
-    let baseName;
-
-    if (useExternal) {
-      sourceBytes = new Uint8Array(externalExcelPdfFile.bytes);
-      baseName = externalExcelPdfFile.name.replace(/\.pdf$/i, '') || 'document';
-    } else {
-      syncDomTextObjectsToState();
-      const baked = await buildEditedPdfBytes();
-      sourceBytes = new Uint8Array(baked);
-      baseName = state.fileName.replace(/\.pdf$/i, '') || 'document';
-    }
-
-    const tempDoc = await pdfjsLib.getDocument({ data: sourceBytes }).promise;
-    const pageAnalyses = [];
-
-    for (let p = 1; p <= tempDoc.numPages; p++) {
-      setLoading(true, `Analyzing layout, vector grids & tables (Page ${p}/${tempDoc.numPages})...`);
-      const page = await tempDoc.getPage(p);
-      const analysis = await analyzePdfPageForExcel(page, p, !useExternal);
-      pageAnalyses.push(analysis);
-    }
-
-    try { await tempDoc.destroy(); } catch (_) {}
-
-    if (!window.ExcelJS) {
-      const fallbackBlob = buildFallbackSpreadsheetXml(pageAnalyses, smartNumbers);
-      closeModal('pdfToExcelModal');
-      downloadBlob(fallbackBlob, `${baseName}.xls`);
-      showToast('Excel file downloaded!');
-      return;
-    }
-
-    setLoading(true, 'Building styled Excel (.xlsx) workbook...');
-    const workbook = new window.ExcelJS.Workbook();
-    workbook.creator = 'PDF Studio Pro';
-    workbook.created = new Date();
-
-    if (sheetMode === 'single-sheet') {
-      const sheet = workbook.addWorksheet('All Pages', {
-        views: [{ showGridLines: true }]
-      });
-      await populateExcelWorksheetFromAnalyses(workbook, sheet, pageAnalyses, {
-        smartNumbers,
-        visualStyle,
-        addPageDividers: pageAnalyses.length > 1
-      });
-    } else if (sheetMode === 'per-page') {
-      for (const an of pageAnalyses) {
-        const sheet = workbook.addWorksheet(`Page ${an.pageNum}`);
-        await populateExcelWorksheetFromAnalyses(workbook, sheet, [an], {
-          smartNumbers,
-          visualStyle,
-          addPageDividers: false
-        });
-      }
-    } else {
-      // 'wise-auto':
-      // Check if multiple pages share a compatible multi-column table structure (>= 2 pages with >= 2 table rows & similar column counts)
-      const tabularPages = pageAnalyses.filter(
-        (an) =>
-          !an.isScannedImage &&
-          an.slots.length >= 2 &&
-          an.rows.filter((r) => r.isTableMember).length >= 2
-      );
-
-      if (pageAnalyses.length > 1 && tabularPages.length >= 2) {
-        // Create a unified 'Master Data' continuous sheet first + exact Page-by-Page sheets!
-        const masterSheet = workbook.addWorksheet('Master Data');
-        await populateExcelWorksheetFromAnalyses(workbook, masterSheet, pageAnalyses, {
-          smartNumbers,
-          visualStyle,
-          addPageDividers: true
-        });
-      }
-
-      for (const an of pageAnalyses) {
-        const sheetName = pageAnalyses.length === 1 ? 'Document Sheet' : `Page ${an.pageNum}`;
-        const sheet = workbook.addWorksheet(sheetName);
-        await populateExcelWorksheetFromAnalyses(workbook, sheet, [an], {
-          smartNumbers,
-          visualStyle,
-          addPageDividers: false
-        });
-      }
-    }
-
-    const buffer = await workbook.xlsx.writeBuffer();
-    closeModal('pdfToExcelModal');
-    downloadBlob(
-      new Blob([buffer], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      }),
-      `${baseName}.xlsx`
-    );
-    showToast('Document-wise Excel (.xlsx) exported!');
-  } catch (err) {
-    console.error(err);
-    showToast('PDF to Excel failed: ' + err.message);
-  } finally {
-    setLoading(false);
-  }
-});
-
-
-
-/* ==================== WISE DOCUMENT-AWARE PDF TO EXCEL (.XLSX) ENGINE ==================== */
 let externalExcelPdfFile = null;
 
 function refreshPdfToExcelModalState() {
@@ -4611,7 +3718,6 @@ function parseSmartExcelValue(rawText, enableSmartNumbers = true) {
     return { value: text, numFmt: null, isNumeric: false };
   }
 
-  // Preserve multi-digit leading-zero identifiers (IDs, account numbers, phone numbers) strictly as text
   if (/^0\d+$/.test(text)) {
     return { value: text, numFmt: '@', isNumeric: false };
   }
@@ -5227,10 +4333,16 @@ async function populateExcelWorksheetFromAnalyses(
             name: 'Nirmala UI',
             size: Math.max(9, Math.min(18, Math.round(seg.fontSize * 0.96))),
             bold: !!(seg.bold || row.isTableHeader || row.isSummaryRow),
-            color: { argb: row.isTableHeader ? 'FF1E1B4B' : seg.colorHex || 'FF0F172A' }
+            color: {
+              argb: row.isTableHeader ? 'FF1E1B4B' : seg.colorHex || 'FF0F172A'
+            }
           };
 
-          cell.alignment = { horizontal: hAlign, vertical: 'middle', wrapText: true };
+          cell.alignment = {
+            horizontal: hAlign,
+            vertical: 'middle',
+            wrapText: true
+          };
 
           if (endCol1 > col1) {
             safeMergeExcelCells(sheet, mergedSet, excelRowCursor, col1, excelRowCursor, endCol1);
@@ -5331,6 +4443,7 @@ document.getElementById('btnConfirmPdfToExcel')?.addEventListener('click', async
 
   try {
     setLoading(true, 'Wisely analyzing PDF structure, tables & numbers for Excel...');
+    await ensureCorePdfEnginesReady();
     let sourceBytes;
     let baseName;
 
@@ -5429,7 +4542,6 @@ document.getElementById('btnConfirmPdfToExcel')?.addEventListener('click', async
     setLoading(false);
   }
 });
-
 
 /* ==================== SIGNATURE (FULL-HD PICTURE UPLOAD & 4X RETINA DRAW PAD) ==================== */
 const sigUploadCanvas = document.getElementById('sigUploadPreviewCanvas');
@@ -5883,21 +4995,89 @@ els.symbolSizeInput.addEventListener('change', () => {
 els.customSymbolInput.addEventListener('input', updateSelectedObjectStyle);
 
 /* ==================== NAVIGATION, ZOOM, UNDO & DOWNLOAD ==================== */
+async function handleOpenSinglePdfFile(file) {
+  if (!file) return;
+  try {
+    const buf = await file.arrayBuffer();
+    if (!buf || buf.byteLength === 0) {
+      showToast('Selected PDF file is empty.');
+      return;
+    }
+    await loadPdfFromBytes(new Uint8Array(buf), file.name || 'document.pdf', true);
+  } catch (err) {
+    console.error(err);
+    showToast('Could not open PDF file: ' + err.message);
+  }
+}
+
 els.openPdfInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
-  if (!file) return;
-  const buf = await file.arrayBuffer();
-  await loadPdfFromBytes(new Uint8Array(buf), file.name, true);
   e.target.value = '';
+  if (!file) return;
+  await handleOpenSinglePdfFile(file);
 });
 
+// Full Drag-and-Drop PDF / Image upload directly onto Welcome Card & Canvas Stage
+const canvasStageEl = document.getElementById('canvasStage');
+if (canvasStageEl) {
+  canvasStageEl.addEventListener('dragover', (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+      e.preventDefault();
+      canvasStageEl.classList.add('dragover-active');
+      els.welcomeScreen?.classList.add('dragover-active');
+    }
+  });
+  canvasStageEl.addEventListener('dragleave', (e) => {
+    if (!canvasStageEl.contains(e.relatedTarget)) {
+      canvasStageEl.classList.remove('dragover-active');
+      els.welcomeScreen?.classList.remove('dragover-active');
+    }
+  });
+  canvasStageEl.addEventListener('drop', async (e) => {
+    if (!e.dataTransfer?.files?.length) return;
+    e.preventDefault();
+    canvasStageEl.classList.remove('dragover-active');
+    els.welcomeScreen?.classList.remove('dragover-active');
+
+    const droppedFiles = Array.from(e.dataTransfer.files);
+    const pdfFiles = droppedFiles.filter(
+      (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name)
+    );
+    const imgFiles = droppedFiles.filter(
+      (f) => /^image\/(jpeg|jpg|png)$/i.test(f.type) || /\.(jpe?g|png)$/i.test(f.name)
+    );
+
+    if (pdfFiles.length === 1) {
+      await handleOpenSinglePdfFile(pdfFiles[0]);
+    } else if (pdfFiles.length > 1) {
+      await enqueueMergeFiles(pdfFiles);
+      openModal('mergeModal');
+    } else if (imgFiles.length > 0) {
+      for (const f of imgFiles) {
+        const dataUrl = await readFileAsDataURL(f);
+        state.imageQueue.push({ id: uid(), name: f.name, dataUrl, type: f.type || 'image/jpeg' });
+      }
+      renderImgQueue();
+      openModal('imgToPdfModal');
+    } else {
+      showToast('Please select or drop a valid PDF, JPG, or PNG file.');
+    }
+  });
+}
+
 document.getElementById('btnWelcomeSample').addEventListener('click', async () => {
-  const doc = await PDFDocument.create();
-  doc.addPage([595.28, 841.89]);
-  const bytes = await doc.save();
-  await loadPdfFromBytes(bytes, 'fresh-a4.pdf', true);
-  showToast('Created fresh blank A4 PDF!');
+  try {
+    await ensureCorePdfEnginesReady();
+    const doc = await PDFDocument.create();
+    doc.addPage([595.28, 841.89]);
+    const bytes = await doc.save();
+    await loadPdfFromBytes(bytes, 'fresh-a4.pdf', true);
+    showToast('Created fresh blank A4 PDF!');
+  } catch (err) {
+    showToast('Could not create blank PDF: ' + err.message);
+  }
 });
+
 
 document.getElementById('btnToggleSidebar').addEventListener('click', () => {
   els.thumbnailSidebar.classList.toggle('collapsed');

@@ -2011,3 +2011,28 @@ input[type='range']::-webkit-slider-thumb:hover {
     margin-left: auto;
   }
 }
+
+/* Accessible Cross-Browser File Input & Label Icon Click Fix */
+.sr-file-input {
+  position: fixed !important;
+  top: -9999px !important;
+  left: -9999px !important;
+  width: 1px !important;
+  height: 1px !important;
+  opacity: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}
+
+label.tool-btn svg,
+label.cta-btn svg,
+label.upload-zone svg,
+label.mini-btn svg {
+  pointer-events: none;
+}
+
+.welcome-card.dragover-active,
+.canvas-stage.dragover-active {
+  outline: 2px dashed #38bdf8;
+  outline-offset: -8px;
+}

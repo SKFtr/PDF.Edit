@@ -3,24 +3,31 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PDF Studio Pro v11 — Nebula Edition (EN & বাংলা)</title>
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>PDF Studio Pro v13 — Nebula Edition (EN & বাংলা)</title>
 
   <!-- Google Fonts: Inter + Bengali Unicode Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&family=Hind+Siliguri:wght@300;400;600;700&family=Inter:wght@300;400;500;600;700&family=Noto+Sans+Bengali:wght@300;400;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
 
-  <!-- Stylesheet -->
-  <link rel="stylesheet" href="style.css" />
+  <!-- Stylesheet (Cache-Busted for Instant GitHub Pages Updates) -->
+  <link rel="stylesheet" href="style.css?v=13.0" />
 
-  <!-- PDF.js (PDF Viewing & Layout/Table Extraction) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <!-- pdf-lib (PDF Manipulation, 100+ PDF/Page Merge, Organize, Crop, Rotate, Export) -->
-  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
-  <!-- docx (Exact Layout & Table PDF to Word .docx Generation) -->
-  <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.min.js"></script>
-  <!-- ExcelJS (Document-Wise Styled PDF to Excel .xlsx Generation) -->
-  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <!-- PDF.js (Cloudflare Primary + jsDelivr Fallback) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"
+          onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js'"></script>
+  <!-- pdf-lib (Cloudflare Primary + jsDelivr Fallback — Eliminates unpkg timeouts) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"
+          onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js'"></script>
+  <!-- docx (jsDelivr Primary + unpkg Fallback, Non-Blocking) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.min.js"
+          onerror="this.onerror=null;this.src='https://unpkg.com/docx@8.5.0/build/index.umd.min.js'"></script>
+  <!-- ExcelJS (Cloudflare Primary + jsDelivr Fallback, Non-Blocking) -->
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"
+          onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js'"></script>
 </head>
 <body>
   <!-- Ambient Black-Purple-Blue Cosmic Nebula Background -->
@@ -64,7 +71,7 @@
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
           <span>Open PDF</span>
         </label>
-        <input type="file" id="openPdfInput" accept="application/pdf" hidden />
+        <input type="file" id="openPdfInput" accept=".pdf,application/pdf" class="sr-file-input" />
 
         <button class="tool-btn danger-outline" id="btnCloseFile" title="Close &amp; clear opened file for a fresh workspace">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
@@ -210,7 +217,7 @@
         </div>
         <div class="sidebar-header-btns">
           <label class="mini-btn accent" for="sidebarAddPdfInput" title="Append PDF(s) directly to current document (supports 100+ pages)">+ PDF</label>
-          <input type="file" id="sidebarAddPdfInput" accept="application/pdf" multiple hidden />
+          <input type="file" id="sidebarAddPdfInput" accept=".pdf,application/pdf" multiple class="sr-file-input" />
           <button class="mini-btn danger-mini" id="btnDeleteCurrentPage" title="Remove active page">🗑</button>
         </div>
       </div>
@@ -465,7 +472,7 @@
         <p class="modal-desc">Batch-select 100+ PDF files or drop them below. Drag items up/down with your mouse (`☰`) to reorder before merging.</p>
         <label class="upload-zone" id="mergeDropZone" for="mergeFilesInput">
           <span>+ Click or Drop Multiple PDF Files Here (100+ PDFs / Pages Supported)</span>
-          <input type="file" id="mergeFilesInput" accept="application/pdf" multiple hidden />
+          <input type="file" id="mergeFilesInput" accept=".pdf,application/pdf" multiple class="sr-file-input" />
         </label>
         <div class="merge-stats-bar">
           <label class="checkbox-row">
@@ -501,7 +508,7 @@
             <label class="cta-btn primary" for="organizeAddPdfInput" style="padding:6px 12px; font-size:12.5px;">
               + Add PDF from Storage
             </label>
-            <input type="file" id="organizeAddPdfInput" accept="application/pdf" multiple hidden />
+            <input type="file" id="organizeAddPdfInput" accept=".pdf,application/pdf" multiple class="sr-file-input" />
             <span id="organizePageCountBadge" class="mode-pill">0 Pages</span>
           </div>
         </div>
@@ -525,7 +532,7 @@
         <p class="modal-desc">Upload JPEG, JPG, or PNG images. Drag items up/down to reorder.</p>
         <label class="upload-zone" for="imgFilesInput">
           <span>+ Select JPEG / JPG / PNG Images</span>
-          <input type="file" id="imgFilesInput" accept="image/jpeg,image/jpg,image/png" multiple hidden />
+          <input type="file" id="imgFilesInput" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple class="sr-file-input" />
         </label>
         <div class="row-2col" style="margin:12px 0;">
           <div>
@@ -572,7 +579,7 @@
         <div id="sigTabUpload" class="sig-tab-pane">
           <label class="upload-zone" for="sigImageInput">
             <span>Upload Signature Picture (PNG, JPG, JPEG — Full HD Preserved)</span>
-            <input type="file" id="sigImageInput" accept="image/png,image/jpeg,image/jpg" hidden />
+            <input type="file" id="sigImageInput" accept=".png,.jpg,.jpeg,image/png,image/jpeg" class="sr-file-input" />
           </label>
           <label class="checkbox-row" style="margin:10px 0 6px;">
             <input type="checkbox" id="sigRemoveBg" checked />
@@ -622,7 +629,7 @@
 
         <label class="upload-zone" for="excelExternalPdfInput" style="padding:14px; margin-top:10px;">
           <span id="excelUploadPrompt">+ Or Select Any PDF File from Storage to Convert</span>
-          <input type="file" id="excelExternalPdfInput" accept="application/pdf" hidden />
+          <input type="file" id="excelExternalPdfInput" accept=".pdf,application/pdf" class="sr-file-input" />
         </label>
 
         <div style="margin-top:14px;">
@@ -665,6 +672,6 @@
   </div>
 
   <!-- Main Application Script -->
-  <script src="script.js"></script>
+  <script src="script.js?v=13.0"></script>
 </body>
 </html>
