@@ -533,6 +533,70 @@ function getOpticalNormalWeight(obj) {
 }
 
 /**
+ * Maps a normalized visual point (u, v) in [0..1] (top-left origin of rotated viewport)
+ * to exact PDF page CropBox coordinates (bottom-left origin) across 0°, 90°, 180°, 270°.
+ */
+function visualPointToPdf(u, v, box, rot) {
+  const bx = box.x;
+  const by = box.y;
+  const bw = box.width;
+  const bh = box.height;
+  if (rot === 0) {
+    return { x: bx + u * bw, y: by + (1 - v) * bh };
+  } else if (rot === 90) {
+    return { x: bx + v * bw, y: by + u * bh };
+  } else if (rot === 180) {
+    return { x: bx + (1 - u) * bw, y: by + v * bh };
+  } else {
+    return { x: bx + (1 - v) * bw, y: by + (1 - u) * bh };
+  }
+}
+
+/**
+ * Maps a normalized visual rectangle [xNorm, yNorm, wNorm, hNorm] to exact pdf-lib
+ * drawImage({ x, y, width, height, rotate }) parameters across 0°, 90°, 180°, 270°.
+ */
+function visualRectToPdfImageParams(xNorm, yNorm, wNorm, hNorm, box, rot) {
+  const bx = box.x;
+  const by = box.y;
+  const bw = box.width;
+  const bh = box.height;
+  if (rot === 0) {
+    return {
+      x: bx + xNorm * bw,
+      y: by + (1 - (yNorm + hNorm)) * bh,
+      width: wNorm * bw,
+      height: hNorm * bh,
+      rotate: degrees(0)
+    };
+  } else if (rot === 90) {
+    return {
+      x: bx + (yNorm + hNorm) * bw,
+      y: by + xNorm * bh,
+      width: wNorm * bh,
+      height: hNorm * bw,
+      rotate: degrees(90)
+    };
+  } else if (rot === 180) {
+    return {
+      x: bx + (1 - xNorm) * bw,
+      y: by + (yNorm + hNorm) * bh,
+      width: wNorm * bw,
+      height: hNorm * bh,
+      rotate: degrees(180)
+    };
+  } else {
+    return {
+      x: bx + (1 - (yNorm + hNorm)) * bw,
+      y: by + (1 - xNorm) * bh,
+      width: wNorm * bh,
+      height: hNorm * bw,
+      rotate: degrees(270)
+    };
+  }
+}
+
+/**
  * Compensates for sRGB alpha-compositing edge darkening on transparent PNG glyphs.
  * In PDF viewers, linear alpha blending over white paper darkens 50%-coverage edge pixels
  * perceptually (~22% thicker appearance). Applying gamma > 1.0 (1.42 for Regular, 1.58 for
@@ -902,7 +966,7 @@ async function embedUltraCrispSymbolObject(pdfDoc, pdfPage, obj, baseW, baseH, b
   const symStr = obj.symbol || '';
   const isMulticolorEmoji = /[\u{1F300}-\u{1FAFF}]/u.test(symStr);
   if (!isMulticolorEmoji) {
-    applyPdfInkCrispnessShader(ctx, canvasW, canvasH, obj.color || '#000000');
+    applyPdfInkCrispnessShader(ctx, canvasW, canvasH, obj.color || '#000000', 1.0);
   }
 
   const pngImage = await pdfDoc.embedPng(offCanvas.toDataURL('image/png'));

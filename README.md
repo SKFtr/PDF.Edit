@@ -1,4 +1,4 @@
-# PDF Studio Pro v5 — Complete Client-Side Web PDF Editor (EN & বাংলা)
+# PDF Studio Pro v6 — Complete Client-Side Web PDF Editor (EN & বাংলা)
 
 100% client-side HTML/CSS/JS PDF Editor ready for local browser use or **GitHub Pages** deployment.
 
